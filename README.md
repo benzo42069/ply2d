@@ -7,9 +7,10 @@
 </p>
 
 <p align="center">
+  <a href="https://www.npmjs.com/package/ply2d"><img src="https://img.shields.io/npm/v/ply2d?style=flat-square&label=npm&color=6d28d9&labelColor=18181b" alt="npm version" /></a>
   <a href="https://github.com/danielwh2/ply2d/blob/main/LICENSE"><img src="https://img.shields.io/badge/licence-MIT-18181b?style=flat-square" alt="MIT licence" /></a>
   <a href="https://github.com/danielwh2/ply2d/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/danielwh2/ply2d/ci.yml?branch=main&label=ci&style=flat-square&labelColor=18181b" alt="CI status" /></a>
-  <a href="#subpath-exports"><img src="https://img.shields.io/badge/renderer-6.9%20KiB%20gzip-6d28d9?style=flat-square" alt="6.9 KiB gzip renderer" /></a>
+  <a href="#subpath-exports"><img src="https://img.shields.io/badge/renderer-6.9%20KiB%20gzip-18181b?style=flat-square" alt="6.9 KiB gzip renderer" /></a>
   <img src="https://img.shields.io/badge/dependencies-0-18181b?style=flat-square" alt="Zero runtime dependencies" />
   <img src="https://img.shields.io/badge/WebGL-none-18181b?style=flat-square" alt="No WebGL required" />
   <img src="https://img.shields.io/badge/TypeScript-strict-18181b?style=flat-square" alt="Strict TypeScript" />

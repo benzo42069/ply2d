@@ -7,11 +7,11 @@
   "author": "Daniel White",
   "homepage": "https://sprite-stacking.dev",
   "bugs": {
-    "url": "https://github.com/danielwh2/sprite-stacking/issues"
+    "url": "https://github.com/danielwh2/ply2d/issues"
   },
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/danielwh2/sprite-stacking.git"
+    "url": "git+https://github.com/danielwh2/ply2d.git"
   },
   "publishConfig": {
     "access": "public"

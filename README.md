@@ -113,11 +113,13 @@ const stack = createSpriteStack(canvas, {
 ### 2.5D game loop and depth-sorted FX
 
 ```ts
+import { packRgba } from "ply2d";
 import { createScene, createLoop, resolveOverlaps2D } from "ply2d/scene";
 import { createFxBuffer, splatFxDiscZ, compositeFxZ } from "ply2d/fx";
 
 const scene = createScene(320, 200);
 const fx = createFxBuffer(320, 200);
+const dustRamp = [packRgba(178, 170, 154), packRgba(204, 198, 184), packRgba(232, 228, 218)];
 const player = scene.add({ id: "player", volume: car, radius: 9 });
 
 createLoop(
@@ -149,6 +151,7 @@ npx ply2d convert model.glb -o out --resolution 36 --colors 32 --fill --sheet 16
 npx ply2d convert tank.vox -o out
 npx ply2d convert hero.aseprite -o out
 npx ply2d convert crate.obj -o out --resolution 24
+npx ply2d inspect out/model.stack.json
 npx ply2d inspect out/model_slices.png --slices 36
 ```
 

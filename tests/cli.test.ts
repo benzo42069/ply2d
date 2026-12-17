@@ -45,6 +45,15 @@ describe("ply2d CLI", () => {
         cliPath, "inspect", path.join(outDir, "box_slices.png"), "--slices", String(manifest.slices),
       ], { encoding: "utf8" }));
       expect(inspected.voxels).toBe(manifest.voxels);
+
+      const inspectedManifest = JSON.parse(execFileSync(process.execPath, [
+        cliPath, "inspect", path.join(outDir, "box.stack.json"),
+      ], { encoding: "utf8" }));
+      expect(inspectedManifest.voxels).toBe(manifest.voxels);
+      expect(inspectedManifest.hasNormals).toBe(true);
+
+      const ver = execFileSync(process.execPath, [cliPath, "--version"], { encoding: "utf8" }).trim();
+      expect(ver).toMatch(/^\d+\.\d+\.\d+/);
     } finally {
       fs.rmSync(dir, { recursive: true, force: true });
     }

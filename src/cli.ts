@@ -7,7 +7,7 @@ import { parseObjToVolume } from "./importers/obj.js";
 import { decodePng, encodePng } from "./importers/png.js";
 import { parseVox } from "./importers/vox.js";
 import { computeNormals, decodeStripVolume, encodeStrip } from "./volume.js";
-import type { Volume } from "./types.js";
+import type { RgbaImage, SpriteStackManifest, Volume } from "./types.js";
 
 const HELP = `ply2d — zero-WebGL 2.5D pixel-art converter & inspector
 
@@ -16,11 +16,12 @@ Usage:
   ply2d inspect <input> [--slices <n>]
 
 Supported inputs:
-  .glb        glTF 2.0 binary 3D model (auto-voxelized)
-  .obj        Wavefront OBJ 3D model (auto-loads companion .mtl if referenced)
-  .vox        MagicaVoxel scene/model (preserves palette, scene graph, materials)
+  .glb            glTF 2.0 binary 3D model (auto-voxelized)
+  .obj            Wavefront OBJ 3D model (auto-loads companion .mtl if referenced)
+  .vox            MagicaVoxel scene/model (preserves palette, scene graph, materials)
   .ase/.aseprite  Aseprite file (stacks visible layers bottom-to-top)
-  .png        Horizontal slice strip (pass --slices <n>)
+  .stack.json     ply2d-stack/1 manifest written by \`ply2d convert\`
+  .png            Horizontal slice strip (pass --slices <n>)
 
 Options:
   -o, --out <dir>       Output directory (default: current directory)
@@ -33,9 +34,26 @@ Options:
   --frame <n>           Frame index for .aseprite (default: 0)
   --no-normals          Skip generating/writing normal map strip
   --sheet <n>           Also export an N-direction turntable sprite sheet PNG (e.g. 16)
+  -v, --version         Print package version
+  -h, --help            Show this help message
 `;
 
-const BOOL_FLAGS = new Set(["fill", "help"]);
+const BOOL_FLAGS = new Set(["fill", "help", "version"]);
+
+function readVersion(): string {
+  const pkgPath = new URL("../package.json", import.meta.url);
+  const pkg = JSON.parse(fs.readFileSync(pkgPath, "utf8")) as { version?: string };
+  return pkg.version ?? "0.0.0";
+}
+
+function parseIntFlag(raw: string | boolean | undefined, name: string, fallback: number, min: number, max: number): number {
+  if (raw === undefined) return fallback;
+  const n = typeof raw === "string" && raw.trim() !== "" ? Number(raw) : NaN;
+  if (!Number.isInteger(n) || n < min || n > max) {
+    throw new Error(`--${name} expects an integer between ${min} and ${max}`);
+  }
+  return n;
+}
 
 function parseArgs(argv: string[]): { positional: string[]; flags: Record<string, string | boolean> } {
   const positional: string[] = [];
@@ -50,24 +68,29 @@ function parseArgs(argv: string[]): { positional: string[]; flags: Record<string
       if (!BOOL_FLAGS.has(key) && next !== undefined && !next.startsWith("-")) { flags[key] = next; i++; }
       else flags[key] = true;
     } else if (a === "-h") flags.help = true;
+    else if (a === "-v") flags.version = true;
     else positional.push(a);
   }
   return { positional, flags };
 }
 
+async function readPngFile(filePath: string): Promise<RgbaImage> {
+  return decodePng(new Uint8Array(fs.readFileSync(filePath)));
+}
+
 async function readInputVolume(filePath: string, flags: Record<string, string | boolean>): Promise<Volume> {
   const ext = path.extname(filePath).toLowerCase();
-  const baseName = typeof flags.name === "string" ? flags.name : path.basename(filePath, ext);
+  const baseName = typeof flags.name === "string" ? flags.name : path.basename(filePath, ext).replace(/\.stack$/i, "");
   const bytes = new Uint8Array(fs.readFileSync(filePath));
-  const resolution = typeof flags.resolution === "string" ? Number(flags.resolution) : 32;
-  const colors = typeof flags.colors === "string" ? Number(flags.colors) : 32;
+  const resolution = parseIntFlag(flags.resolution, "resolution", 32, 2, 256);
+  const colors = parseIntFlag(flags.colors, "colors", 32, 0, 255);
   const axisUp = flags.up === "z" ? "z" : "y";
   const fill = flags.fill === true;
   const normals = flags.normals !== false;
 
   if (ext === ".vox") return parseVox(bytes, { name: baseName, normals });
   if (ext === ".ase" || ext === ".aseprite") {
-    const frame = typeof flags.frame === "string" ? Number(flags.frame) : 0;
+    const frame = parseIntFlag(flags.frame, "frame", 0, 0, 10000);
     return parseAseprite(bytes, { name: baseName, frame, normals });
   }
   if (ext === ".glb") {
@@ -83,9 +106,32 @@ async function readInputVolume(filePath: string, flags: Record<string, string | 
     }
     return parseObjToVolume(text, { name: baseName, mtl: mtlText, resolution, colors, axisUp, fill, normals });
   }
+  if (ext === ".json") {
+    const manifest = JSON.parse(new TextDecoder().decode(bytes)) as SpriteStackManifest;
+    if (!manifest.files?.slices) throw new Error("Manifest is missing `files.slices`");
+    const dir = path.dirname(filePath);
+    const sImg = await readPngFile(path.resolve(dir, manifest.files.slices));
+    const nImg = manifest.files.normals ? await readPngFile(path.resolve(dir, manifest.files.normals)) : null;
+    const mImg = manifest.files.materials ? await readPngFile(path.resolve(dir, manifest.files.materials)) : null;
+    const eImg = manifest.files.emissive ? await readPngFile(path.resolve(dir, manifest.files.emissive)) : null;
+    const h = manifest.slices ?? manifest.size?.[2] ?? 0;
+    if (!Number.isInteger(h) || h < 1 || sImg.width % h !== 0) {
+      throw new Error(`Manifest slice count ${h} does not divide strip width ${sImg.width}`);
+    }
+    const vol = decodeStripVolume(sImg, {
+      name: typeof flags.name === "string" ? flags.name : manifest.name || baseName,
+      w: manifest.size?.[0] ?? sImg.width / h,
+      l: manifest.size?.[1] ?? sImg.height,
+      h,
+      pivot: manifest.pivot,
+      offset: manifest.offset,
+    }, { normals: nImg, materials: mImg, emissive: eImg });
+    if (!nImg && normals) computeNormals(vol);
+    return vol;
+  }
   if (ext === ".png") {
-    const slices = typeof flags.slices === "string" ? Number(flags.slices) : 0;
-    if (!Number.isInteger(slices) || slices < 1) {
+    const slices = parseIntFlag(flags.slices, "slices", 0, 1, 1024);
+    if (slices < 1) {
       throw new Error("Reading a raw .png strip requires --slices <n>");
     }
     const img = await decodePng(bytes);
@@ -96,11 +142,15 @@ async function readInputVolume(filePath: string, flags: Record<string, string | 
     if (normals) computeNormals(vol);
     return vol;
   }
-  throw new Error(`Unsupported input extension '${ext}' (expected .glb, .obj, .vox, .ase, .aseprite, or .png)`);
+  throw new Error(`Unsupported input extension '${ext}' (expected .glb, .obj, .vox, .ase, .aseprite, .stack.json, or .png)`);
 }
 
 async function main() {
   const { positional, flags } = parseArgs(process.argv.slice(2));
+  if (flags.version) {
+    process.stdout.write(`${readVersion()}\n`);
+    return;
+  }
   const cmd = positional[0];
   if (!cmd || flags.help) {
     process.stdout.write(HELP);
@@ -152,8 +202,8 @@ async function main() {
       files.emissive = `${vol.name}_emissive.png`;
       fs.writeFileSync(path.join(outDir, files.emissive), await encodePng(encoded.emissive));
     }
-    if (typeof flags.sheet === "string") {
-      const dirs = Number(flags.sheet);
+    if (flags.sheet !== undefined) {
+      const dirs = parseIntFlag(flags.sheet, "sheet", 16, 1, 360);
       const sheet = renderSpriteSheet(vol, { directions: dirs, outline: true });
       files.sheet = `${vol.name}_sheet_${dirs}.png`;
       fs.writeFileSync(path.join(outDir, files.sheet), await encodePng(sheet));
@@ -161,7 +211,8 @@ async function main() {
     encoded.manifest.files = files;
     const manifestName = `${vol.name}.stack.json`;
     fs.writeFileSync(path.join(outDir, manifestName), JSON.stringify(encoded.manifest, null, 2) + "\n");
-    process.stdout.write(`wrote ${manifestName} (${vol.w}x${vol.l}x${vol.h}, ${vol.occCount} voxels, ${vol.palCount} colors)\n`);
+    const colorUnit = vol.palCount === 1 ? "color" : "colors";
+    process.stdout.write(`wrote ${manifestName} (${vol.w}x${vol.l}x${vol.h}, ${vol.occCount} voxels, ${vol.palCount} ${colorUnit})\n`);
     return;
   }
 

@@ -363,10 +363,23 @@ export function createSpriteStack(canvas: HTMLCanvasElement, initial: SpriteStac
     if (needsLoop()) rafId = globalThis.requestAnimationFrame(tick);
   };
 
+  let ownedTabIndex = false;
+  const addedCanvasClass = !canvas.classList.contains("ply2d-canvas");
+  if (addedCanvasClass) canvas.classList.add("ply2d-canvas");
+
   const syncDataAttrs = () => {
     const ix = resolveInteraction(opts.interactive);
     canvas.dataset.interactive = ix.drag ? "true" : "false";
     canvas.dataset.dragging = dragging ? "true" : "false";
+    if (ix.keyboard) {
+      if (!canvas.hasAttribute("tabindex")) {
+        canvas.setAttribute("tabindex", "0");
+        ownedTabIndex = true;
+      }
+    } else if (ownedTabIndex) {
+      canvas.removeAttribute("tabindex");
+      ownedTabIndex = false;
+    }
   };
 
   const onPointerDown = (e: PointerEvent) => {
@@ -533,6 +546,13 @@ export function createSpriteStack(canvas: HTMLCanvasElement, initial: SpriteStac
       canvas.removeEventListener("pointercancel", onPointerUp);
       canvas.removeEventListener("pointerleave", onPointerLeave);
       canvas.removeEventListener("keydown", onKeyDown);
+      delete canvas.dataset.interactive;
+      delete canvas.dataset.dragging;
+      if (ownedTabIndex) {
+        canvas.removeAttribute("tabindex");
+        ownedTabIndex = false;
+      }
+      if (addedCanvasClass) canvas.classList.remove("ply2d-canvas");
     },
   };
 }

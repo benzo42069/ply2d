@@ -117,6 +117,8 @@ describe("adapter option resolvers and vanilla controller", () => {
 
     expect(canvas.width).toBe(80);
     expect(canvas.height).toBe(64);
+    expect(canvas.classList.contains("ply2d-canvas")).toBe(true);
+    expect(canvas.getAttribute("tabindex")).toBe("0");
     expect(canvas.dataset.interactive).toBe("true");
     expect(ctrl.stage.buf32[0]).toBe(parseColor("#102030"));
 
@@ -127,7 +129,12 @@ describe("adapter option resolvers and vanilla controller", () => {
     canvas.dispatchEvent(new KeyboardEvent("keydown", { key: "r" }));
     expect(ctrl.getPose().yaw).toBeCloseTo(0.8, 5);
 
+    ctrl.update({ interactive: { keyboard: false } });
+    expect(canvas.getAttribute("tabindex")).toBeNull();
+
     ctrl.destroy();
+    expect(canvas.classList.contains("ply2d-canvas")).toBe(false);
+    expect(canvas.dataset.interactive).toBeUndefined();
   });
 });
 

@@ -1,13 +1,13 @@
 <p align="center">
   <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="media/hero-dark.png" />
-    <source media="(prefers-color-scheme: light)" srcset="media/hero-light.png" />
-    <img src="media/hero-dark.png" alt="ply2d: zero-WebGL 2.5D pixel-art engine rendered on a plain 2D canvas" width="100%" />
+    <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/danielwh2/sprite-stacking/main/media/hero-dark.png" />
+    <source media="(prefers-color-scheme: light)" srcset="https://raw.githubusercontent.com/danielwh2/sprite-stacking/main/media/hero-light.png" />
+    <img src="https://raw.githubusercontent.com/danielwh2/sprite-stacking/main/media/hero-dark.png" alt="ply2d: zero-WebGL 2.5D pixel-art engine rendered on a plain 2D canvas" width="100%" />
   </picture>
 </p>
 
 <p align="center">
-  <a href="LICENSE"><img src="https://img.shields.io/badge/licence-MIT-18181b?style=flat-square" alt="MIT licence" /></a>
+  <a href="https://github.com/danielwh2/sprite-stacking/blob/main/LICENSE"><img src="https://img.shields.io/badge/licence-MIT-18181b?style=flat-square" alt="MIT licence" /></a>
   <a href="https://github.com/danielwh2/sprite-stacking/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/danielwh2/sprite-stacking/ci.yml?branch=main&label=ci&style=flat-square&labelColor=18181b" alt="CI status" /></a>
   <a href="#subpath-exports"><img src="https://img.shields.io/badge/renderer-6.9%20KiB%20gzip-6d28d9?style=flat-square" alt="6.9 KiB gzip renderer" /></a>
   <img src="https://img.shields.io/badge/dependencies-0-18181b?style=flat-square" alt="Zero runtime dependencies" />
@@ -31,9 +31,9 @@ Bring a `.glb`, `.obj`, `.vox`, `.aseprite`, or PNG slice strip and render shade
 
 <p align="center">
   <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="media/turntable-dark.gif" />
-    <source media="(prefers-color-scheme: light)" srcset="media/turntable-light.gif" />
-    <img src="media/turntable-dark.gif" alt="Five sprite-stacked models spinning: Monaco F1 car, alpine cottage, headland lighthouse, riviera villa, and superyacht" width="100%" />
+    <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/danielwh2/sprite-stacking/main/media/turntable-dark.gif" />
+    <source media="(prefers-color-scheme: light)" srcset="https://raw.githubusercontent.com/danielwh2/sprite-stacking/main/media/turntable-light.gif" />
+    <img src="https://raw.githubusercontent.com/danielwh2/sprite-stacking/main/media/turntable-dark.gif" alt="Five sprite-stacked models spinning: Monaco F1 car, alpine cottage, headland lighthouse, riviera villa, and superyacht" width="100%" />
   </picture>
   <br />
   <sub>Rendered directly with <code>ply2d</code> on a CPU 2D buffer (no WebGL): Monaco F1, Alpine Cottage, Headland Lighthouse, Riviera Villa, and Superyacht. <a href="https://sprite-stacking.dev/gallery">Browse the gallery</a>.</sub>
@@ -41,9 +41,9 @@ Bring a `.glb`, `.obj`, `.vox`, `.aseprite`, or PNG slice strip and render shade
 
 <p align="center">
   <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="media/anatomy-dark.png" />
-    <source media="(prefers-color-scheme: light)" srcset="media/anatomy-light.png" />
-    <img src="media/anatomy-dark.png" alt="From a 1.2 KiB 14-layer PNG slice strip to an exploded stack to a shaded and outlined sprite" width="100%" />
+    <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/danielwh2/sprite-stacking/main/media/anatomy-dark.png" />
+    <source media="(prefers-color-scheme: light)" srcset="https://raw.githubusercontent.com/danielwh2/sprite-stacking/main/media/anatomy-light.png" />
+    <img src="https://raw.githubusercontent.com/danielwh2/sprite-stacking/main/media/anatomy-dark.png" alt="From a 1.2 KiB 14-layer PNG slice strip to an exploded stack to a shaded and outlined sprite" width="100%" />
   </picture>
 </p>
 
@@ -168,9 +168,9 @@ npx ply2d inspect out/model_slices.png --slices 36
 | --- | --- | --- | --- | --- |
 | Vanilla DOM | `ply2d` (`createSpriteStack`) | via `loadVolume` | Projected shadow, cel lighting, outlines | `autoSpin`, `explode()` |
 | React 18 / 19 | `ply2d/react` (`SpriteStack`, `SpriteRig`, `SpriteScene`) | `src` prop | Projected shadow, cel lighting, outlines | `autoSpin`, `ref.explode()` |
-| Godot 4 | [`adapters/godot/SpriteStack2D.gd`](adapters/godot/SpriteStack2D.gd) | `load_manifest(path)` | `shadow`, `shadow_color`, `height_shade` | `auto_spin`, `explode()` |
-| Phaser 3 | [`adapters/phaser/SpriteStack.js`](adapters/phaser/SpriteStack.js) + `.d.ts` | manual `slices` | `shadow`, `shadowColor`, `heightShade` | `autoSpin`, `explode()` |
-| Unity | [`adapters/unity/SpriteStack.cs`](adapters/unity/SpriteStack.cs) | `TextAsset manifest` | `shadow`, `shadowColor`, `heightShade` | `autoSpinDegrees`, `Explode()` |
+| Godot 4 | [`adapters/godot/SpriteStack2D.gd`](https://github.com/danielwh2/sprite-stacking/blob/main/adapters/godot/SpriteStack2D.gd) | `load_manifest(path)` | `shadow`, `shadow_color`, `height_shade` | `auto_spin`, `explode()` |
+| Phaser 3 | [`adapters/phaser/SpriteStack.js`](https://github.com/danielwh2/sprite-stacking/blob/main/adapters/phaser/SpriteStack.js) + `.d.ts` | manual `slices` | `shadow`, `shadowColor`, `heightShade` | `autoSpin`, `explode()` |
+| Unity | [`adapters/unity/SpriteStack.cs`](https://github.com/danielwh2/sprite-stacking/blob/main/adapters/unity/SpriteStack.cs) | `TextAsset manifest` | `shadow`, `shadowColor`, `heightShade` | `autoSpinDegrees`, `Explode()` |
 
 <details>
 <summary>Godot 4, Phaser 3, and Unity snippets</summary>
@@ -235,9 +235,9 @@ Sprite stacking is not a 3D engine. There is no WebGL context, no shader compile
 
 <p align="center">
   <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="media/benchmarks-dark.png" />
-    <source media="(prefers-color-scheme: light)" srcset="media/benchmarks-light.png" />
-    <img src="media/benchmarks-dark.png" alt="Bundle size comparison and 1,000-car frame time chart vs Three.js" width="100%" />
+    <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/danielwh2/sprite-stacking/main/media/benchmarks-dark.png" />
+    <source media="(prefers-color-scheme: light)" srcset="https://raw.githubusercontent.com/danielwh2/sprite-stacking/main/media/benchmarks-light.png" />
+    <img src="https://raw.githubusercontent.com/danielwh2/sprite-stacking/main/media/benchmarks-dark.png" alt="Bundle size comparison and 1,000-car frame time chart vs Three.js" width="100%" />
   </picture>
 </p>
 
@@ -282,19 +282,19 @@ Measured on Apple M4 Pro, macOS 27.2.1, Node `v24.14.0`, Bun `1.4.3`, and Chromi
 A sprite-stacked asset is a compact 3D grid of voxels flattened into a horizontal PNG strip, ground layer first. At runtime, `ply2d` decodes occupied voxels into a palette-indexed table with `Int8` normals and tight per-axis bounds. On each draw, it picks the best-facing slice plane (`XY`, `XZ`, or `YZ`) and walks front to back with early-Z rejection, exact rotated-quad scanline clipping, 16.16 fixed-point DDA stepping, and a cached cel-shading LUT, all on a plain 2D canvas.
 
 <p align="center">
-  <img src="media/pipeline.png" alt="Four orthographic pixel-art views carved into 42 horizontal slices and stacked at four rotation angles" width="100%" />
+  <img src="https://raw.githubusercontent.com/danielwh2/sprite-stacking/main/media/pipeline.png" alt="Four orthographic pixel-art views carved into 42 horizontal slices and stacked at four rotation angles" width="100%" />
 </p>
 
 ## Coding-agent skill
 
-The original standalone skill stays intact under [`skills/sprite-stacking/`](skills/sprite-stacking/), including the Python 4-view slicer, interactive turntable and rig viewers, and the self-contained runtime bundle rebuilt on every `npm run build`. Install with `npx skills add danielwh2/sprite-stacking` or copy the folder into `~/.claude/skills/` or `~/.agents/skills/`. The Python 4-view slicer requires Python 3 with Pillow and NumPy (`pip install pillow numpy`).
+The original standalone skill stays intact under [`skills/sprite-stacking/`](https://github.com/danielwh2/sprite-stacking/tree/main/skills/sprite-stacking), including the Python 4-view slicer, interactive turntable and rig viewers, and the self-contained runtime bundle rebuilt on every `npm run build`. Install with `npx skills add danielwh2/sprite-stacking` or copy the folder into `~/.claude/skills/` or `~/.agents/skills/`. The Python 4-view slicer requires Python 3 with Pillow and NumPy (`pip install pillow numpy`).
 
 ## Examples
 
-- [Vanilla turntable](examples/vanilla/index.html) using procedural `createVolume`.
-- [React component](examples/react.tsx) with `maps`, `interactive`, and imperative `explode()`.
-- [Top-down 2.5D drift demo](examples/game-drift/index.html) with depth-sorted dust puffs and collision separation.
-- [Model importer script](examples/import-models.ts) loading `.glb`, `.obj`, `.vox`, and `.aseprite` into volumes and PNG strips.
+- [Vanilla turntable](https://github.com/danielwh2/sprite-stacking/blob/main/examples/vanilla/index.html) using procedural `createVolume`.
+- [React component](https://github.com/danielwh2/sprite-stacking/blob/main/examples/react.tsx) with `maps`, `interactive`, and imperative `explode()`.
+- [Top-down 2.5D drift demo](https://github.com/danielwh2/sprite-stacking/blob/main/examples/game-drift/index.html) with depth-sorted dust puffs and collision separation.
+- [Model importer script](https://github.com/danielwh2/sprite-stacking/blob/main/examples/import-models.ts) loading `.glb`, `.obj`, `.vox`, and `.aseprite` into volumes and PNG strips.
 - Browse or submit spinning sprites at [sprite-stacking.dev/gallery](https://sprite-stacking.dev/gallery).
 
 ## Contributing

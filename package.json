@@ -4,11 +4,17 @@
   "description": "Zero-WebGL 2.5D pixel-art engine (6.9 KiB gzip), model importers, and React components for games and the web.",
   "type": "module",
   "license": "MIT",
-  "author": "Daniel Belyi",
+  "author": "Daniel White",
   "homepage": "https://sprite-stacking.dev",
+  "bugs": {
+    "url": "https://github.com/danielwh2/sprite-stacking/issues"
+  },
   "repository": {
     "type": "git",
     "url": "git+https://github.com/danielwh2/sprite-stacking.git"
+  },
+  "publishConfig": {
+    "access": "public"
   },
   "keywords": [
     "sprite-stacking",
@@ -31,7 +37,7 @@
     "./style.css"
   ],
   "bin": {
-    "ply2d": "./dist/cli.js"
+    "ply2d": "dist/cli.js"
   },
   "files": [
     "dist",
@@ -124,7 +130,7 @@
     "test": "vitest run && node tests/check_runtime.mjs",
     "test:py": "python3 tests/check.py",
     "pack:check": "npm pack --dry-run",
-    "prepublishOnly": "npm run check && npm run build"
+    "prepublishOnly": "npm run check && npm run build && npm test"
   },
   "devDependencies": {
     "@types/node": "^22.15.0",

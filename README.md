@@ -1,95 +1,249 @@
-# sprite-stacking
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="media/hero-dark.png" />
+    <source media="(prefers-color-scheme: light)" srcset="media/hero-light.png" />
+    <img src="media/hero-dark.png" alt="ply2d: zero-WebGL 2.5D pixel-art engine rendered on a plain 2D canvas" width="100%" />
+  </picture>
+</p>
 
-An agent skill that turns four pixel art views into fake-3D sprites you can spin. By Daniel White.
+<p align="center">
+  <a href="LICENSE"><img src="https://img.shields.io/badge/licence-MIT-18181b?style=flat-square" alt="MIT licence" /></a>
+  <a href="https://github.com/danielwh2/sprite-stacking/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/danielwh2/sprite-stacking/ci.yml?branch=main&label=ci&style=flat-square&labelColor=18181b" alt="CI status" /></a>
+  <a href="#subpath-exports"><img src="https://img.shields.io/badge/renderer-6.9%20KiB%20gzip-6d28d9?style=flat-square" alt="6.9 KiB gzip renderer" /></a>
+  <img src="https://img.shields.io/badge/dependencies-0-18181b?style=flat-square" alt="Zero runtime dependencies" />
+  <img src="https://img.shields.io/badge/WebGL-none-18181b?style=flat-square" alt="No WebGL required" />
+  <img src="https://img.shields.io/badge/TypeScript-strict-18181b?style=flat-square" alt="Strict TypeScript" />
+  <img src="https://img.shields.io/badge/React-18%20%7C%2019%20optional-18181b?style=flat-square" alt="React 18 and 19 optional peer" />
+  <a href="https://sprite-stacking.dev/gallery"><img src="https://img.shields.io/badge/gallery-sprite--stacking.dev-18181b?style=flat-square" alt="Community gallery" /></a>
+</p>
 
-![MIT](https://img.shields.io/badge/licence-MIT-111?style=flat-square)
-![Agent skill](https://img.shields.io/badge/agent-skill-111?style=flat-square)
-![Python 3 + Pillow + NumPy](https://img.shields.io/badge/Python%203-Pillow%20%2B%20NumPy-111?style=flat-square)
-![Works with](https://img.shields.io/badge/works%20with-Claude%20Code%20%C2%B7%20Codex%20%C2%B7%20Cursor%20%C2%B7%20OpenCode%20%C2%B7%20Gemini%20CLI%20%C2%B7%20Pi-111?style=flat-square)
+<p align="center">
+  <a href="#install">Install</a> ·
+  <a href="#quick-start">Quick start</a> ·
+  <a href="#formats-and-cli">Formats</a> ·
+  <a href="#engine-adapters">Adapters</a> ·
+  <a href="#benchmarks">Benchmarks</a> ·
+  <a href="#how-it-works">How it works</a> ·
+  <a href="#coding-agent-skill">Agent skill</a>
+</p>
 
-![Six sprite-stacked assets spinning](media/showcase.gif)
+Bring a `.glb`, `.obj`, `.vox`, `.aseprite`, or PNG slice strip and render shaded, outlined fake-3D sprites on a plain 2D canvas. No WebGL context, no shaders, and zero runtime dependencies. Includes drop-in adapters for React, Godot 4, Phaser 3, and Unity, plus the original coding-agent skill. By [Daniel White](https://github.com/danielwh2).
+
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="media/turntable-dark.gif" />
+    <source media="(prefers-color-scheme: light)" srcset="media/turntable-light.gif" />
+    <img src="media/turntable-dark.gif" alt="Five sprite-stacked models spinning: Monaco F1 car, alpine cottage, headland lighthouse, riviera villa, and superyacht" width="100%" />
+  </picture>
+  <br />
+  <sub>Rendered directly with <code>ply2d</code> on a CPU 2D buffer (no WebGL): Monaco F1, Alpine Cottage, Headland Lighthouse, Riviera Villa, and Superyacht. <a href="https://sprite-stacking.dev/gallery">Browse the gallery</a>.</sub>
+</p>
+
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="media/anatomy-dark.png" />
+    <source media="(prefers-color-scheme: light)" srcset="media/anatomy-light.png" />
+    <img src="media/anatomy-dark.png" alt="From a 1.2 KiB 14-layer PNG slice strip to an exploded stack to a shaded and outlined sprite" width="100%" />
+  </picture>
+</p>
 
 ## Install
+
+Library and CLI (Node 20+ or any modern browser):
+
+```bash
+npm i ply2d
+```
+
+React (`>= 18 < 20`) is an optional peer dependency. Vanilla JS, TypeScript, and the CLI have zero dependencies and do not require Python.
+
+Coding-agent skill (Claude Code, Codex, Cursor, OpenCode, Gemini CLI, Pi):
 
 ```bash
 npx skills add danielwh2/sprite-stacking
 ```
 
-Installs to the current project. Add `-g` for every project, `-a claude-code` (or `codex`, `cursor`, ...) to pick an agent. Uses the [skills CLI](https://github.com/vercel-labs/skills), Node 22.20 or later.
+## Quick start
 
-Or copy `skills/sprite-stacking` into your agent's skills folder:
+### React
 
-| Agent | Folder |
-| --- | --- |
-| Claude Code | `~/.claude/skills/` |
-| Codex, Cursor, OpenCode, Gemini CLI, Pi | `~/.agents/skills/` |
+```tsx
+import { SpriteStack } from "ply2d/react";
+import "ply2d/style.css";
 
-## Use
-
-Ask your agent:
-
-- "Make a rotatable pixel art car."
-- "Sprite stack this 4-view sheet and give me a turntable."
-- "Add a fake 3D pixel art tree to my Godot game."
-
-No image generator? The agent draws the views itself in a short Python script.
-
-## How it works
-
-![Sheet to slices to render](media/pipeline.png)
-
-1. **Views:** top, side, front and back, orthographic, one row.
-2. **Carve:** a voxel survives only where all four views cover it.
-3. **Slices:** the volume is cut into a strip of flat layers, ground first.
-4. **Render:** each layer is rotated, squashed for pitch and lifted 1 px.
-
-## Slicer CLI
-
-```bash
-python3 skills/sprite-stacking/scripts/views_to_slices.py views.png slices.png \
-  --slices 36 --preview check.png --html viewer.html
+export function HeroCar() {
+  return (
+    <SpriteStack
+      src="/sprites/car_slices.png"
+      slices={14}
+      scale={6}
+      interactive={{ light: true, shatter: true }}
+      autoSpin
+      aria-label="Spinning pixel-art car"
+    />
+  );
+}
 ```
 
-- `--slices N`: layer count. 15-20 chunky, 32-48 detailed.
-- `--order reading`: force TOP, SIDE, FRONT, BACK. Default matches views by proportion.
-- `--round`: towers, balloons, pots carve round, not square.
-- `--bevel N`: chamfer harsh 3-axis outer box corners (`1`–`2`) while preserving flat walls and thin antennas/fins.
-- `--side-nose right`: the side view faces right.
-- `--colours N`: shared palette size, `0` keeps every colour.
-- `--normals path.png`: save a matching 3D normal-map slice strip.
-- `--emissive path.png`: save an auto-detected emissive mask strip (headlights, windows, neon).
+Pass a `.stack.json` manifest, `.vox`, `.aseprite`, `.glb`, `.obj`, or pre-decoded `Volume` straight to `src`. Pre-decoded volumes render synchronously on the first frame, and non-PNG parsers load lazily only when needed.
 
-## Viewer
+### Vanilla JS and TypeScript
 
-`--html` writes a standalone page (also built into `skills/sprite-stacking/scripts/viewer.html` and `rig_viewer.html` with drag-and-drop demos):
+```ts
+import { createSpriteStack, createVolume, MAT_GLASS } from "ply2d";
+import "ply2d/style.css";
 
-- **Modes:** Turntable, Scene (Neon Street and Meadow Island), Slice scan, Exploded view, and Play (drive, wind sway, shatter).
-- **Lighting & weather:** Day, sunset, and night with emissive glow, draggable sun (`Shift+drag`), rain, and snow.
-- **Export:** 16-direction PNG sprite sheets and one-click 360° WebM recording.
+const car = createVolume(16, 26, 12)
+  .fillBox(2, 2, 2, 13, 23, 5, [214, 62, 52])
+  .fillBox(3, 8, 6, 12, 17, 9, [232, 78, 66])
+  .fillBox(4, 7, 6, 11, 8, 8, [118, 178, 214], MAT_GLASS)
+  .mirrorX()
+  .bevel(1)
+  .build({ normals: true });
+
+const stack = createSpriteStack(canvas, {
+  volume: car,
+  scale: 6,
+  interactive: true,
+  autoSpin: true,
+});
+```
+
+### 2.5D game loop and depth-sorted FX
+
+```ts
+import { createScene, createLoop, resolveOverlaps2D } from "ply2d/scene";
+import { createFxBuffer, splatFxDiscZ, compositeFxZ } from "ply2d/fx";
+
+const scene = createScene(320, 200);
+const fx = createFxBuffer(320, 200);
+const player = scene.add({ id: "player", volume: car, radius: 9 });
+
+createLoop(
+  (dt) => {
+    player.x += 60 * dt;
+    resolveOverlaps2D([player]);
+    scene.camera.follow(player.x, player.y, dt);
+  },
+  () => {
+    fx.clear();
+    scene.render({
+      onAfterOutlines: (stage, ox, oy) => {
+        splatFxDiscZ(fx, stage, ox + player.x, oy + player.y * 0.68, 4, 200, 1, scene.camera.depthOf(player.y, 0));
+        compositeFxZ(fx, stage, { 1: dustRamp });
+      },
+    });
+  },
+).start();
+```
+
+Call `scene.pick(artX, artY)` for pixel-exact hit-testing, `createTurntableCache` from `ply2d/cache` for hundreds of spinning sprites, and `solveLimbIK2`, `solveLimbIK3`, `createGaitController`, or `composeHierarchy` from `ply2d/rig` for articulated walkers and vehicles.
+
+## Formats and CLI
+
+Convert any supported asset into a horizontal slice strip, optional normal, material, and emissive maps, a `ply2d-stack/1` manifest, and an optional N-direction turntable sprite sheet:
+
+```bash
+npx ply2d convert model.glb -o out --resolution 36 --colors 32 --fill --sheet 16
+npx ply2d convert tank.vox -o out
+npx ply2d convert hero.aseprite -o out
+npx ply2d convert crate.obj -o out --resolution 24
+npx ply2d inspect out/model_slices.png --slices 36
+```
+
+| Format | Importer | Preserved data |
+| --- | --- | --- |
+| `.glb` (glTF 2.0 binary) | `ply2d/importers/glb` | Node TRS and matrix hierarchy, triangles, `COLOR_0`, `TEXCOORD_0`, metallic, glass, emissive, embedded PNG textures |
+| `.obj` (with `.mtl`) | `ply2d/importers/obj` | Quads and n-gons, negative indices, vertex colors, companion `Kd`, `Ke`, `Ns`, `d` materials |
+| `.vox` (MagicaVoxel) | `ply2d/importers/vox` | `SIZE`, `XYZI`, custom or default 256-color palette, `MATL` (metal, glass, emissive), `nTRN`, `nGRP`, `nSHP` scene graph |
+| `.ase` / `.aseprite` | `ply2d/importers/aseprite` | Visible layers stacked bottom to top, 32-bit RGBA, 16-bit grayscale, 8-bit indexed, raw and zlib cels, linked cels |
+| 4 orthographic views | `ply2d/importers/carve` | Visual-hull carving with `round` ellipse lathe (keeps gapped rows like legs square) and `bevel` |
+| `.png` slice strip | `ply2d/importers/png` | Zero-dependency 8-bit PNG decode and encode (RGBA, RGB, indexed, grayscale) with `loadVolume` auto-detection |
+
+## Engine adapters
+
+`ply2d convert` writes an open `ply2d-stack/1` JSON manifest alongside each strip (`format`, `name`, `size`, `slices`, `pivot`, `offset`, `voxels`, `colors`, `files`). Every adapter uses the same core model (`yaw`, `squash`, `spacing`, `spread`, `autoSpin`, `shadow`, `explode`) and rotates each slice before squashing Y so turns never shear sideways.
+
+| Target | Entry | Manifest loader | Shadow and shading | Spin and explode |
+| --- | --- | --- | --- | --- |
+| Vanilla DOM | `ply2d` (`createSpriteStack`) | via `loadVolume` | Projected shadow, cel lighting, outlines | `autoSpin`, `explode()` |
+| React 18 / 19 | `ply2d/react` (`SpriteStack`, `SpriteRig`, `SpriteScene`) | `src` prop | Projected shadow, cel lighting, outlines | `autoSpin`, `ref.explode()` |
+| Godot 4 | [`adapters/godot/SpriteStack2D.gd`](adapters/godot/SpriteStack2D.gd) | `load_manifest(path)` | `shadow`, `shadow_color`, `height_shade` | `auto_spin`, `explode()` |
+| Phaser 3 | [`adapters/phaser/SpriteStack.js`](adapters/phaser/SpriteStack.js) + `.d.ts` | manual `slices` | `shadow`, `shadowColor`, `heightShade` | `autoSpin`, `explode()` |
+| Unity | [`adapters/unity/SpriteStack.cs`](adapters/unity/SpriteStack.cs) | `TextAsset manifest` | `shadow`, `shadowColor`, `heightShade` | `autoSpinDegrees`, `Explode()` |
+
+<details>
+<summary>Godot 4, Phaser 3, and Unity snippets</summary>
+
+**Godot 4 (GDScript)**
+
+```gdscript
+var car := SpriteStack2D.new()
+car.load_manifest("res://sprites/car.stack.json")
+car.auto_spin = 0.5
+add_child(car)
+car.explode()
+```
+
+**Phaser 3 (JS or TypeScript)**
+
+```ts
+// Copy adapters/phaser/SpriteStack.js (and SpriteStack.d.ts) into your project.
+import { SpriteStack } from "./SpriteStack.js";
+
+// In create(), after loading the strip as a spritesheet with pixelArt: true:
+this.car = new SpriteStack(this, 240, 160, "car", 14, { autoSpin: 0.4 });
+// In update(time, delta):
+this.car.update(delta / 1000);
+```
+
+**Unity (C#)**
+
+```csharp
+using Ply2D;
+
+stack.manifest = carManifest;
+stack.sliceStrip = carSlices;
+stack.autoSpinDegrees = 30f;
+stack.RebuildIfNeeded();
+stack.Explode();
+```
+
+</details>
+
+## Subpath exports
+
+Every entrypoint is strict TypeScript (`.d.ts` included), pure ESM, and tree-shakeable (`sideEffects: ["./style.css"]`). Measured with `bun build --minify --target=browser` and `gzip -9`.
+
+| Entrypoint | Contents | Gzip (`-9`) |
+| --- | --- | ---: |
+| `ply2d` (renderer only) | Stage, depth-buffered multi-axis rasterizer, shadows, outlines, decals, safe stage compositing | 6.9 KiB |
+| `ply2d` + `ply2d/cache` | Adds span-packed RLE turntable cache (`createTurntableCache`) and sprite-sheet renderer | 7.4 KiB |
+| `ply2d` (`createSpriteStack`) | Interactive canvas controller (drag inertia, hover tilt, cursor light, shatter, reduced motion, off-screen pause) | 7.9 KiB |
+| `ply2d/scene` | Camera with quantized sub-pixel pan, entity registry, pixel picking, 2D overlap separation, fixed-timestep loop | 7.0 KiB |
+| `ply2d/fx` | Depth-sorted spherical puff buffer with outline-bleed guard, VFX strips, full-res depth-masked wires | 2.0 KiB |
+| `ply2d/rig` | Parent-child hierarchy, 2-bone and 3-bone analytical IK, C1 gait controller, Gaussian smoothing, rotorcraft and sway physics | 4.9 KiB |
+| `ply2d/react` | `SpriteStack`, `SpriteRig`, `SpriteScene`, `useSpriteVolume` (`SpriteStack` + core + PNG decoder; other importers lazy; `react` external) | 16.6 KiB initial |
+| `ply2d/importers` | All importers together (split: `vox` 3.1, `glb` 2.3, `aseprite` 1.5, `obj` 1.0, shared voxelizer 2.9 KiB) | 17.6 KiB |
+| `ply2d/style.css` | `image-rendering: pixelated`, `touch-action: none`, grab cursor, focus ring | 0.2 KiB |
 
 ## Benchmarks
 
-Sprite stacking is not a 3D engine. It packs a sprite into one PNG strip and draws it on a plain 2D canvas with no WebGL context, no shaders, and no GPU. A naive slice loop is slow because it redraws hidden layers back-to-front; `skills/sprite-stacking/scripts/runtime.js` walks front-to-back with early-Z rejection, tight scanline clipping, packed palettes, and an optional 72-angle span cache.
+Sprite stacking is not a 3D engine. There is no WebGL context, no shader compile, and no GPU requirement. Chromium caps active WebGL2 contexts at 16 per page (a 17th evicts the oldest), while 24 separate 2D canvases all stayed alive.
 
-### Bundle size and startup
+`ply2d`'s tree-shaken renderer + cache (`7.4 KiB` gzip) is 17.6x smaller than minimal `three` 0.187.0 (`130.6 KiB`), 1.8x smaller than `ogl` (`13.2 KiB`), and 47x smaller than `@babylonjs/core` (`353.4 KiB`).
 
-Tree-shaken (`bun build --minify`, `gzip -9`). First frame is measured after script load and PNG decode in fresh Chromium contexts (`640x360`).
-
-| Library | Gzip (`-9`) | WebGL | First frame (GPU / no GPU) |
-| --- | ---: | ---: | ---: |
-| `runtime.js` (renderer only) | 6.1 KiB | 0 | 5.6 ms / 5.7 ms |
-| `runtime.js` (renderer + cache) | 7.2 KiB | 0 | 5.6 ms / 5.7 ms |
-| `runtime.js` (full: IK, gait, VFX) | 12.5 KiB | 0 | 5.6 ms / 5.7 ms |
-| `ogl` 1.0.11 (WebGL wrapper) | 13.2 KiB | 1 | - |
-| `three` 0.187.0 (minimal scene) | 130.6 KiB | 1 | 21.1 ms / 69.5 ms |
-| `@babylonjs/core` 9.40.0 (minimal) | 353.4 KiB | 1 | - |
-| `playcanvas` 2.25.0 (`Application`) | 660.2 KiB | 1 | - |
-
-`runtime.js` + cache is 18x smaller gzipped than minimal Three.js and needs no WebGL context. Chromium caps active WebGL2 contexts at 16 per page (a 17th evicts the oldest), while 24 separate 2D canvases all stayed alive.
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="media/benchmarks-dark.png" />
+    <source media="(prefers-color-scheme: light)" srcset="media/benchmarks-light.png" />
+    <img src="media/benchmarks-dark.png" alt="Bundle size comparison and 1,000-car frame time chart vs Three.js" width="100%" />
+  </picture>
+</p>
 
 ### Frame time vs Three.js
 
-Spinning `26x48x14` Monaco F1 car (3,576 voxels, 6,712 culled tris) at `640x360` in Chromium 159. `runtime.js` includes outlines and `putImageData`; Three.js uses `InstancedMesh` with plain `MeshLambertMaterial` (no outlines or shadows) and shows GPU-completed time.
+Spinning `26x48x14` Monaco F1 car (3,576 voxels, 6,712 culled tris) at `640x360` in Chromium 159 using the standalone runtime bundle. `ply2d` includes outlines and `putImageData`; Three.js uses `InstancedMesh` with plain `MeshLambertMaterial` (no outlines or shadows) and shows GPU-completed time.
 
 | Cars | Live (CPU) | Cached, depth (CPU) | Cached, sorted (CPU) | Three.js (Metal GPU) | Three.js (no GPU) |
 | ---: | ---: | ---: | ---: | ---: | ---: |
@@ -98,60 +252,63 @@ Spinning `26x48x14` Monaco F1 car (3,576 voxels, 6,712 culled tris) at `640x360`
 | 100 | 3.522 ms | 0.278 ms | 0.092 ms | 0.292 ms | 50.916 ms |
 | 1,000 | 23.859 ms | 1.914 ms | 0.582 ms | 2.777 ms | - |
 
-- **Live uncached:** a real GPU wins at every count (and at 1,000 uncached cars, CPU exceeds a 16.6 ms 60 fps frame).
-- **72-angle cache:** copying only visible pixels beats Metal end-to-end at 100 and 1,000 cars (tradeoff: fixed lighting and 5-degree steps).
-- **No GPU (SwiftShader):** even uncached CPU is 14.7x faster at 100 cars; cached is 179x to 579x faster.
+- **Live uncached.** A real GPU wins at every count, and 1,000 uncached cars exceed a 16.6 ms 60 fps frame on CPU.
+- **72-angle cache.** Copying only visible opaque spans beats Metal end to end at 100 and 1,000 cars. The tradeoff is fixed lighting and 5-degree steps.
+- **No GPU (SwiftShader).** Uncached CPU is 14.7x faster at 100 cars. Cached is 179x to 579x faster.
 
 ### Memory
 
-| Asset | PNG | `runtime.js` RAM | Culled mesh RAM |
+| Asset | PNG | `ply2d` RAM | Culled mesh RAM |
 | --- | ---: | ---: | ---: |
-| F1 car (`26x48x14`, 3,576 voxels) | 1.2 KiB | 38.3 KiB (was 341.7 KiB) | 511.3 KiB (6,712 tris) |
-| 12 ship parts (3 rigs, 97,718 voxels) | 47.4 KiB slices | 1.22 MiB (was 7.51 MiB) | 10.73 MiB (144,236 tris) |
-
-A 6-part articulated X-Wing renders in 0.503 ms live in Node (was 2.478 ms), or 0.377 ms for 100 cached and 3.625 ms for 1,000 cached.
+| F1 car (`26x48x14`, 3,576 voxels) | 1.2 KiB | 38.3 KiB | 511.3 KiB (6,712 tris) |
+| 12 ship parts (3 rigs, 97,718 voxels) | 47.4 KiB slices | 1.22 MiB | 10.73 MiB (144,236 tris) |
 
 ### Use a 3D engine instead when
 
 - You need perspective cameras or full free-look.
-- You need fullscreen 1080p/4K fill rate or thousands of unique uncached objects.
-- You need PBR, dynamic shadow maps, or skeletal skinning.
+- You need fullscreen 1080p or 4K fill rate, or thousands of unique uncached objects.
+- You need PBR reflections, dynamic shadow maps, or skeletal skinning.
 - You already load Three.js, Babylon.js, or PlayCanvas on the page.
 
 <details>
-<summary>Full numbers and methodology</summary>
+<summary>Benchmark notes and methodology</summary>
 
-Tested on Apple M4 Pro, macOS 27.2.1, Node `v24.14.0`, Bun `1.4.3`, and Chromium `159.0.8154.6` (`ANGLE Metal` via `--use-gl=angle --use-angle=metal --ignore-gpu-blocklist`, plus default `SwiftShader`). Pages used `COOP`/`COEP` headers for high-resolution timers, and each Three.js batch ended with a single `1x1` `gl.readPixels` barrier (`0.045 ms` bare median over 20 to 150 frames on Metal; `0.065 ms` over 6 to 25 frames on SwiftShader) because `gl.finish()` does not block Chromium's headless GPU process.
-
-- **Minified sizes:** `runtime.js` renderer 14.4 KiB, renderer + cache 16.9 KiB, full 29.1 KiB (unminified source 63.8 KiB / 18.6 KiB gzip), `ogl` 46.8 KiB, `three` 531.6 KiB, `@babylonjs/core` 1.50 MiB, `playcanvas` 2.49 MiB.
-- **Cold start note:** excludes download, JS parse, and PNG decode. Three.js client-side voxel meshing adds 7.5 ms on Metal (7.6 ms on SwiftShader).
-- **Three.js JS submit / Metal GPU-done:** `InstancedMesh` 0.006 / 0.015 ms (1), 0.003 / 0.072 ms (20), 0.004 / 0.292 ms (100), 0.018 / 2.777 ms (1,000). Separate `Mesh` (N draw calls): 0.002 / 0.011 ms (1), 0.012 / 0.090 ms (20), 0.046 / 0.399 ms (100), 0.487 / 3.898 ms (1,000).
-- **SwiftShader pass (100 cars):** `runtime.js` ran 3.458 ms live, 0.285 ms cached depth-tested, and 0.088 ms cached sorted vs 50.916 ms for Three.js `InstancedMesh`.
-- **Node `v24.14.0` before/after (`4293ace` -> `92724ec`, median of 7):** 1 F1 live `0.369 -> 0.042 ms` (8.8x), 20 F1 `6.617 -> 0.958 ms` (6.9x), 100 F1 `29.613 -> 3.426 ms` (8.6x), X-Wing level `2.478 -> 0.503 ms` (4.9x), X-Wing barrel roll `1.254 -> 0.352 ms` (3.6x). Cached: 100 F1 `0.164 ms` depth / `0.072 ms` sorted (181x / 411x); 1,000 F1 `1.481 ms` / `0.625 ms`. Pixel parity: 100% (F1) and 99.924% (X-Wing).
-- **Decode and cache warm:** F1 decode `0.69 -> 0.55 ms`; 12 ship parts (all 4 map PNGs, 127.3 KiB on disk) `9.10 -> 12.41 ms`. Warming 72 cache angles takes 26.0 ms / 536.1 KiB (F1) and 42.6 ms / 3.27 MiB (X-Wing).
-- **Caveats:** `BufferGeometry` uses 6-neighbour face culling without greedy meshing (`Float32` pos/normal/colour, `Uint16`/`Uint32` indices); greedy meshing or packed attributes shrink Three.js geometry and speed it up on flat faces. `viewer.html`, `rig_viewer.html`, and the site renderer use separate code and are not included in these numbers.
+Measured on Apple M4 Pro, macOS 27.2.1, Node `v24.14.0`, Bun `1.4.3`, and Chromium `159.0.8154.6` (`ANGLE Metal` via `--use-gl=angle --use-angle=metal --ignore-gpu-blocklist`, plus default `SwiftShader`) against the standalone runtime bundle (`skills/sprite-stacking/scripts/runtime.js`, rebuilt from `src/`). Pages used `COOP`/`COEP` headers and a `1x1` `gl.readPixels` barrier on Three.js batches because `gl.finish()` does not block Chromium's headless GPU process. First frame after script load and PNG decode was `5.6 ms` GPU and `5.7 ms` no-GPU vs `21.1 ms` and `69.5 ms` for minimal Three.js. Synthetic 100-instance `26x48x14` live Node parity check after the TypeScript split measured `4.36 ms` median vs `4.22 ms` baseline.
 
 </details>
 
-## Community gallery
+## How it works
 
-Browse, download, or submit spinning sprites at [sprite-stacking.dev/gallery](https://sprite-stacking.dev/gallery), or open a sprite submission issue in this repo.
+A sprite-stacked asset is a compact 3D grid of voxels flattened into a horizontal PNG strip, ground layer first. At runtime, `ply2d` decodes occupied voxels into a palette-indexed table with `Int8` normals and tight per-axis bounds. On each draw, it picks the best-facing slice plane (`XY`, `XZ`, or `YZ`) and walks front to back with early-Z rejection, exact rotated-quad scanline clipping, 16.16 fixed-point DDA stepping, and a cached cel-shading LUT, all on a plain 2D canvas.
 
-## Requirements
+<p align="center">
+  <img src="media/pipeline.png" alt="Four orthographic pixel-art views carved into 42 horizontal slices and stacked at four rotation angles" width="100%" />
+</p>
 
-Python 3 with Pillow and NumPy (`pip install pillow numpy`).
+## Coding-agent skill
+
+The original standalone skill stays intact under [`skills/sprite-stacking/`](skills/sprite-stacking/), including the Python 4-view slicer, interactive turntable and rig viewers, and the self-contained runtime bundle rebuilt on every `npm run build`. Install with `npx skills add danielwh2/sprite-stacking` or copy the folder into `~/.claude/skills/` or `~/.agents/skills/`. The Python 4-view slicer requires Python 3 with Pillow and NumPy (`pip install pillow numpy`).
+
+## Examples
+
+- [Vanilla turntable](examples/vanilla/index.html) using procedural `createVolume`.
+- [React component](examples/react.tsx) with `maps`, `interactive`, and imperative `explode()`.
+- [Top-down 2.5D drift demo](examples/game-drift/index.html) with depth-sorted dust puffs and collision separation.
+- [Model importer script](examples/import-models.ts) loading `.glb`, `.obj`, `.vox`, and `.aseprite` into volumes and PNG strips.
+- Browse or submit spinning sprites at [sprite-stacking.dev/gallery](https://sprite-stacking.dev/gallery).
 
 ## Contributing
 
 ```bash
-python3 tests/check.py
+npm run check
+npm run build
+npm test
+npm run test:py
 ```
-
-Prints `ok`.
 
 ## Prior art
 
-Sprite stacking is a long-standing indie game technique, not invented here. This skill adds the four-view carving and the agent workflow.
+Sprite stacking is a long-standing indie game technique, not invented here. `ply2d` builds a zero-WebGL TypeScript runtime, asset importers, React components, engine adapters, and the agent skill workflow around it.
 
 ## Licence
 

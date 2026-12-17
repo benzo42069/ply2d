@@ -1,0 +1,124 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>ply2d — Playable 2.5D drift demo</title>
+    <link rel="stylesheet" href="../../style.css" />
+    <style>
+      body { margin: 0; min-height: 100svh; display: grid; place-items: center; background: #1c1f26; color: #e8e4da; font-family: ui-monospace, monospace; }
+      canvas { border: 2px solid #2e3440; max-width: calc(100vw - 32px); height: auto; }
+      p { font-size: 13px; text-align: center; opacity: 0.75; }
+    </style>
+  </head>
+  <body>
+    <main>
+      <canvas id="game" class="ply2d-canvas" aria-label="Playable pixel-art drift demo"></canvas>
+      <p>WASD or Arrow keys to drive · Space to handbrake drift · Zero WebGL</p>
+    </main>
+    <script type="module">
+      import { createVolume, MAT_GLASS, packRgba } from "../../dist/index.js";
+      import { createScene, createLoop, resolveOverlaps2D } from "../../dist/scene.js";
+      import { createFxBuffer, splatFxDiscZ, compositeFxZ } from "../../dist/fx.js";
+
+      const AW = 240, AH = 160, SCALE = 4, PAD = 2;
+      const canvas = document.getElementById("game");
+      canvas.width = AW * SCALE;
+      canvas.height = AH * SCALE;
+      const dctx = canvas.getContext("2d");
+
+      const off = document.createElement("canvas");
+      off.width = AW + PAD * 2;
+      off.height = AH + PAD * 2;
+      const octx = off.getContext("2d");
+      const img = octx.createImageData(off.width, off.height);
+
+      const carVol = createVolume(14, 22, 10)
+        .fillBox(2, 2, 2, 11, 19, 5, [232, 92, 54])
+        .fillBox(3, 7, 6, 10, 14, 8, [244, 118, 72])
+        .fillBox(4, 6, 6, 9, 7, 7, [120, 186, 222], MAT_GLASS)
+        .fillBox(1, 3, 0, 2, 7, 3, [30, 34, 42])
+        .fillBox(1, 14, 0, 2, 18, 3, [30, 34, 42])
+        .mirrorX()
+        .bevel(1)
+        .build({ normals: true });
+
+      const coneVol = createVolume(8, 8, 9)
+        .fillCylinder(3.5, 3.5, 0, 1, 3.4, [42, 46, 54])
+        .fillCylinder(3.5, 3.5, 2, 5, 2.2, [244, 128, 36])
+        .fillCylinder(3.5, 3.5, 6, 8, 1.3, [246, 244, 238])
+        .build({ normals: true });
+
+      const scene = createScene(off.width, off.height, { background: packRgba(226, 220, 206) });
+      const fx = createFxBuffer(off.width, off.height);
+      const dustRamp = [packRgba(178, 170, 154), packRgba(204, 198, 184), packRgba(232, 228, 218)];
+
+      const player = scene.add({ id: "player", volume: carVol, radius: 9 });
+      const cones = [];
+      for (let i = 0; i < 10; i++) {
+        const a = (i / 10) * Math.PI * 2;
+        cones.push(scene.add({ id: `cone-${i}`, volume: coneVol, x: Math.cos(a) * 110, y: Math.sin(a) * 110, radius: 5 }));
+      }
+      const bodies = [player, ...cones.map((c) => Object.assign(c, { fixed: true }))];
+      const puffs = [];
+      const keys = new Set();
+      let vx = 0, vy = 0;
+
+      addEventListener("keydown", (e) => keys.add(e.code));
+      addEventListener("keyup", (e) => keys.delete(e.code));
+
+      const loop = createLoop(
+        (dt) => {
+          const throttle = (keys.has("KeyW") || keys.has("ArrowUp") ? 1 : 0) - (keys.has("KeyS") || keys.has("ArrowDown") ? 1 : 0);
+          const steer = (keys.has("KeyD") || keys.has("ArrowRight") ? 1 : 0) - (keys.has("KeyA") || keys.has("ArrowLeft") ? 1 : 0);
+          const drift = keys.has("Space");
+          const fxDir = Math.sin(player.yaw), fyDir = -Math.cos(player.yaw);
+          const rxDir = Math.cos(player.yaw), ryDir = Math.sin(player.yaw);
+          vx += fxDir * throttle * 240 * dt;
+          vy += fyDir * throttle * 240 * dt;
+          const vFwd = vx * fxDir + vy * fyDir;
+          const vLat = vx * rxDir + vy * ryDir;
+          if (Math.hypot(vx, vy) > 10) player.yaw += steer * (drift ? 4.4 : 2.9) * Math.sign(vFwd || 1) * dt;
+          const latGrip = drift ? 1.8 : 7.5;
+          const nf = vFwd * Math.exp(-1.9 * dt);
+          const nl = vLat * Math.exp(-latGrip * dt);
+          vx = fxDir * nf + rxDir * nl;
+          vy = fyDir * nf + ryDir * nl;
+          player.x += vx * dt;
+          player.y += vy * dt;
+          player.roll = -nl * 0.0022;
+          resolveOverlaps2D(bodies, { squash: scene.camera.squash });
+          scene.camera.follow(player.x + vx * 0.18, player.y + vy * 0.18, dt);
+
+          if (Math.abs(nl) > 22) {
+            puffs.push({ x: player.x - fxDir * 8, y: player.y - fyDir * 8, z: 2, age: 0, life: 0.45 });
+          }
+          for (let i = puffs.length - 1; i >= 0; i--) {
+            puffs[i].age += dt;
+            puffs[i].z += 8 * dt;
+            if (puffs[i].age >= puffs[i].life) puffs.splice(i, 1);
+          }
+        },
+        () => {
+          fx.clear();
+          const q = scene.render({
+            scale: SCALE,
+            onAfterOutlines: (stage, ox, oy) => {
+              for (const p of puffs) {
+                const u = p.age / p.life;
+                const r = (2.5 + u * 4.5) * (1 - u * 0.35);
+                splatFxDiscZ(fx, stage, ox + p.x, oy + p.y * scene.camera.squash - p.z, r, (1 - u) * 230, 1, scene.camera.depthOf(p.y, p.z));
+              }
+              compositeFxZ(fx, stage, { 1: dustRamp });
+            },
+          });
+          img.data.set(new Uint8ClampedArray(scene.stage.buf32.buffer));
+          octx.putImageData(img, 0, 0);
+          dctx.imageSmoothingEnabled = false;
+          dctx.drawImage(off, 0, 0, off.width, off.height, Math.round(-PAD * SCALE + q.offsetX), Math.round(-PAD * SCALE + q.offsetY), off.width * SCALE, off.height * SCALE);
+        },
+      );
+      loop.start();
+    </script>
+  </body>
+</html>

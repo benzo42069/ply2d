@@ -1,0 +1,42 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>ply2d — Vanilla interactive stack</title>
+    <link rel="stylesheet" href="../../style.css" />
+    <style>
+      body { margin: 0; min-height: 100svh; display: grid; place-items: center; background: #f4f2ec; color: #161a20; font-family: ui-monospace, SFMono-Regular, monospace; }
+      figure { margin: 0; display: grid; justify-items: center; gap: 12px; }
+      figcaption { font-size: 13px; opacity: 0.7; }
+    </style>
+  </head>
+  <body>
+    <figure>
+      <canvas id="stack" aria-label="Interactive pixel-art car"></canvas>
+      <figcaption>Drag to orbit · hover to tilt · click to explode slices · arrow keys supported</figcaption>
+    </figure>
+    <script type="module">
+      import { createSpriteStack, createVolume, MAT_CHROME, MAT_GLASS } from "../../dist/index.js";
+
+      const car = createVolume(16, 26, 12, { name: "coupe" })
+        .fillBox(2, 2, 2, 13, 23, 5, [214, 62, 52])
+        .fillBox(3, 8, 6, 12, 17, 9, [232, 78, 66])
+        .fillBox(4, 7, 6, 11, 8, 8, [118, 178, 214], MAT_GLASS)
+        .fillBox(4, 17, 6, 11, 18, 8, [118, 178, 214], MAT_GLASS)
+        .fillBox(1, 4, 0, 2, 8, 3, [34, 38, 46])
+        .fillBox(1, 17, 0, 2, 21, 3, [34, 38, 46])
+        .fillBox(3, 2, 3, 5, 2, 4, [255, 238, 170], MAT_CHROME, true)
+        .mirrorX()
+        .bevel(1)
+        .build({ normals: true });
+
+      createSpriteStack(document.getElementById("stack"), {
+        volume: car,
+        scale: 6,
+        interactive: { light: true, shatter: true },
+        autoSpin: 0.45,
+      });
+    </script>
+  </body>
+</html>

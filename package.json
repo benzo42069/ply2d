@@ -1,0 +1,141 @@
+{
+  "name": "ply2d",
+  "version": "0.1.0",
+  "description": "Zero-WebGL 2.5D pixel-art engine (6.9 KiB gzip), model importers, and React components for games and the web.",
+  "type": "module",
+  "license": "MIT",
+  "author": "Daniel Belyi",
+  "homepage": "https://sprite-stacking.dev",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/danielwh2/sprite-stacking.git"
+  },
+  "keywords": [
+    "sprite-stacking",
+    "pixel-art",
+    "2.5d",
+    "voxel",
+    "canvas",
+    "game-engine",
+    "gamedev",
+    "react",
+    "zero-webgl",
+    "orthographic",
+    "isometric",
+    "magicavoxel",
+    "aseprite",
+    "gltf",
+    "obj"
+  ],
+  "sideEffects": [
+    "./style.css"
+  ],
+  "bin": {
+    "ply2d": "./dist/cli.js"
+  },
+  "files": [
+    "dist",
+    "!dist/runtime-bundle.*",
+    "adapters",
+    "examples",
+    "style.css",
+    "style.css.d.ts",
+    "README.md",
+    "LICENSE"
+  ],
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    },
+    "./cache": {
+      "types": "./dist/cache.d.ts",
+      "import": "./dist/cache.js"
+    },
+    "./rig": {
+      "types": "./dist/rig.d.ts",
+      "import": "./dist/rig.js"
+    },
+    "./fx": {
+      "types": "./dist/fx.d.ts",
+      "import": "./dist/fx.js"
+    },
+    "./scene": {
+      "types": "./dist/scene.d.ts",
+      "import": "./dist/scene.js"
+    },
+    "./importers": {
+      "types": "./dist/importers/index.d.ts",
+      "import": "./dist/importers/index.js"
+    },
+    "./importers/vox": {
+      "types": "./dist/importers/vox.d.ts",
+      "import": "./dist/importers/vox.js"
+    },
+    "./importers/aseprite": {
+      "types": "./dist/importers/aseprite.d.ts",
+      "import": "./dist/importers/aseprite.js"
+    },
+    "./importers/obj": {
+      "types": "./dist/importers/obj.d.ts",
+      "import": "./dist/importers/obj.js"
+    },
+    "./importers/glb": {
+      "types": "./dist/importers/glb.d.ts",
+      "import": "./dist/importers/glb.js"
+    },
+    "./importers/voxelize": {
+      "types": "./dist/importers/voxelize.d.ts",
+      "import": "./dist/importers/voxelize.js"
+    },
+    "./importers/carve": {
+      "types": "./dist/importers/carve.d.ts",
+      "import": "./dist/importers/carve.js"
+    },
+    "./importers/png": {
+      "types": "./dist/importers/png.d.ts",
+      "import": "./dist/importers/png.js"
+    },
+    "./react": {
+      "types": "./dist/react.d.ts",
+      "import": "./dist/react.js"
+    },
+    "./style.css": {
+      "types": "./style.css.d.ts",
+      "default": "./style.css"
+    }
+  },
+  "engines": {
+    "node": ">=20"
+  },
+  "peerDependencies": {
+    "react": ">=18 <20"
+  },
+  "peerDependenciesMeta": {
+    "react": {
+      "optional": true
+    }
+  },
+  "scripts": {
+    "dev": "vite docs",
+    "build": "rm -rf dist && tsc -p tsconfig.json && node scripts/postbuild.mjs",
+    "check": "tsc -p tsconfig.json --noEmit",
+    "test": "vitest run && node tests/check_runtime.mjs",
+    "test:py": "python3 tests/check.py",
+    "pack:check": "npm pack --dry-run",
+    "prepublishOnly": "npm run check && npm run build"
+  },
+  "devDependencies": {
+    "@types/node": "^22.15.0",
+    "@types/react": "^19.1.0",
+    "@types/react-dom": "^19.1.0",
+    "esbuild": "^0.25.0",
+    "happy-dom": "^20.10.2",
+    "react": "^19.1.0",
+    "react-dom": "^19.1.0",
+    "typescript": "^5.8.3",
+    "vite": "^8.4.2",
+    "vitest": "^4.1.8"
+  }
+}

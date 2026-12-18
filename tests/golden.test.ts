@@ -3,7 +3,7 @@
 import { createHash } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
-import { afterAll, describe, expect, it } from "vitest";
+import { afterAll, afterEach, describe, expect, it as vitestIt } from "vitest";
 import { createScene } from "../src/scene.js";
 import { createTurntableCache, renderSpriteSheet } from "../src/cache.js";
 import { encodePng } from "../src/importers/png.js";
@@ -28,7 +28,11 @@ const hashFile = path.join(dir, "hashes.json");
 const update = process.env.UPDATE_GOLDEN === "1";
 const stored: Record<string, string> = fs.existsSync(hashFile) ? JSON.parse(fs.readFileSync(hashFile, "utf8")) : {};
 const fresh: Record<string, string> = {};
-const filtered = process.argv.some((a) => a === "-t" || a.startsWith("--testNamePattern") || a.startsWith("-t="));
+// Count registered vs finished cases so a filtered run (e.g. `-t "car yaw"`) never reports orphans
+// and never drops hashes it didn't regenerate. (process.argv is the worker's, so it can't tell.)
+let registered = 0, finished = 0;
+const it = ((name: string, fn: () => unknown) => { registered++; return vitestIt(name, fn); }) as (name: string, fn: () => unknown) => void;
+afterEach(() => { finished++; });
 
 function hashPixels(buf: Uint32Array): string {
   return createHash("sha256").update(new Uint8Array(buf.buffer, buf.byteOffset, buf.byteLength)).digest("hex").slice(0, 32);
@@ -191,11 +195,14 @@ describe("golden renders (default options must not change)", () => {
 });
 
 afterAll(() => {
+  const complete = finished === registered;
   if (update) {
     fs.mkdirSync(dir, { recursive: true });
-    const keys = Object.keys(fresh).sort();
-    fs.writeFileSync(hashFile, JSON.stringify(Object.fromEntries(keys.map((k) => [k, fresh[k]])), null, 2) + "\n");
-  } else if (!filtered) {
+    // A complete run rewrites the file (dropping stale names); a partial run only merges what it saw.
+    const next = complete ? { ...fresh } : { ...stored, ...fresh };
+    const keys = Object.keys(next).sort();
+    fs.writeFileSync(hashFile, JSON.stringify(Object.fromEntries(keys.map((k) => [k, next[k]])), null, 2) + "\n");
+  } else if (complete) {
     const orphans = Object.keys(stored).filter((k) => !(k in fresh));
     if (orphans.length) throw new Error(`orphaned goldens (case removed or renamed): ${orphans.join(", ")}`);
   }

@@ -7,6 +7,7 @@ import type {
   OutlineOptions,
   ShadowInstance,
   ShadowOptions,
+  SpanSprite,
   Stage,
   TurntableCache,
   Vec2,
@@ -43,6 +44,8 @@ export function bakeShadowPoints(
     wz = Math.max(0, wz);
     const dx = Math.round(wx + wz * shiftX);
     const dy = Math.round((wy + wz * shiftY) * squash);
+    // Offsets are packed into 16 bits; anything this far away can never land on a stage anyway.
+    if (dx < -32767 || dx > 32767 || dy < -32767 || dy > 32767) continue;
     const key = (dx + 32768) * 65536 + (dy + 32768);
     const val = wz < 9 ? 2 : 1;
     const prev = seen.get(key);
@@ -56,6 +59,30 @@ export function bakeShadowPoints(
     out[o++] = val;
   }
   return out;
+}
+
+/**
+ * Look up the span-sprite pixel at offset (dx, dy): returns its baked relative depth, or null when
+ * uncovered. Sets `spanInk` when the pixel is outline ink (covers what's behind but isn't pickable).
+ */
+let spanInk = false;
+function spanDepthAt(sp: SpanSprite, dx: number, dy: number): number | null {
+  if (dx < sp.minDx || dx > sp.maxDx || dy < sp.minDy || dy > sp.maxDy) return null;
+  const { runs, runCount, flags, dz } = sp;
+  let off = 0;
+  for (let r = 0; r < runCount; r++) {
+    const ro = r * 3, len = runs[ro + 2], ry = runs[ro];
+    if (ry > dy) return null; // runs are emitted row by row, top to bottom
+    if (ry === dy) {
+      const k = dx - runs[ro + 1];
+      if (k >= 0 && k < len) {
+        spanInk = !!flags && !(flags[off + k] & 1);
+        return dz[off + k];
+      }
+    }
+    off += len;
+  }
+  return null;
 }
 
 export interface CameraBounds {
@@ -245,22 +272,27 @@ export function createScene(aw: number, ah: number, opts: SceneOptions = {}): Sc
   const camera = createCamera({ squash, lift });
   const light = opts.light ?? makeLight([-0.52, -0.40, 0.75], squash);
   const entities = new Map<string, SceneEntity>();
-  // Baked cached-entity shadows: volume -> squash -> quantized yaw -> points. Bounded by cache steps.
-  const shadowBake = new WeakMap<Volume, Map<number, Map<number, Int16Array>>>();
+  // Baked cached-entity shadows per volume for the current camera squash, keyed by quantized yaw.
+  // Reset when squash changes; capped so a cache whose quantize() doesn't quantize can't grow it forever.
+  const shadowBake = new WeakMap<Volume, { sq: number; byYaw: Map<number, Int16Array> }>();
   const bakedShadowFor = (vol: Volume, qYaw: number, M: ReturnType<typeof rotZXY>, bx: number, by: number, bz: number, sq: number): Int16Array => {
-    let bySq = shadowBake.get(vol);
-    if (!bySq) { bySq = new Map(); shadowBake.set(vol, bySq); }
-    let byYaw = bySq.get(sq);
-    if (!byYaw) { byYaw = new Map(); bySq.set(sq, byYaw); }
-    let pts = byYaw.get(qYaw);
+    let entry = shadowBake.get(vol);
+    if (!entry || entry.sq !== sq) { entry = { sq, byYaw: new Map() }; shadowBake.set(vol, entry); }
+    let pts = entry.byYaw.get(qYaw);
     if (!pts) {
+      if (entry.byYaw.size >= 1024) entry.byYaw.clear();
       pts = bakeShadowPoints({ vol, M, bx, by, bz }, { squash: sq });
-      byYaw.set(qYaw, pts);
+      entry.byYaw.set(qYaw, pts);
     }
     return pts;
   };
   const byPickId = new Map<number, SceneEntity>();
   let nextPickId = 1;
+  // Cached sprites drawn in the last render(), back to front, for lazy picking.
+  // Pooled records (reused every frame); only the first `cachedCount` are current.
+  const cachedDraws: Array<{ entity: SceneEntity; sp: SpanSprite; cx: number; cy: number; depth: number }> = [];
+  let cachedCount = 0;
+  let cachedHadLive = false;
 
   const allocPickId = (): number => {
     for (let tries = 0; tries < MAX_SCENE_ENTITIES; tries++) {
@@ -329,8 +361,32 @@ export function createScene(aw: number, ah: number, opts: SceneOptions = {}): Sc
     },
     pick(artX, artY) {
       const hit = stage.pick(artX, artY);
-      if (!hit) return null;
-      return byPickId.get(hit.partId) ?? null;
+      // A visible live pixel keeps its id; cached blits write id 0 wherever they win.
+      if (hit) return byPickId.get(hit.partId) ?? null;
+      if (cachedCount === 0) return null;
+      // Resolve cached sprites lazily (zero per-frame cost): with live entities present the blit was
+      // depth-tested, so the deepest-in-front solid sprite pixel won; otherwise the last drawn won.
+      const ix = Math.floor(artX), iy = Math.floor(artY);
+      let best: SceneEntity | null = null, bestDepth = -Infinity;
+      if (!cachedHadLive) {
+        // Unsorted opaque writes: the last drawn sprite covering the pixel wins; its ink hides what's below.
+        for (let k = cachedCount - 1; k >= 0; k--) {
+          const d = cachedDraws[k];
+          if (spanDepthAt(d.sp, ix - d.cx, iy - d.cy) === null) continue;
+          best = spanInk ? null : d.entity;
+          break;
+        }
+      } else {
+        // Depth-tested writes in draw order: the strictly nearer pixel wins, ties keep the earlier draw.
+        // Ink pixels compete with their baked depth but aren't pickable.
+        for (let k = 0; k < cachedCount; k++) {
+          const d = cachedDraws[k];
+          const dz = spanDepthAt(d.sp, ix - d.cx, iy - d.cy);
+          if (dz === null) continue;
+          if (d.depth + dz > bestDepth) { bestDepth = d.depth + dz; best = spanInk ? null : d.entity; }
+        }
+      }
+      return best && scene.get(best.id) === best ? best : null;
     },
     render({ scale = 1, onBeforeEntities, onAfterOutlines } = {}) {
       const q = camera.quantizedOrigin(stage.aw, stage.ah, scale);
@@ -363,7 +419,11 @@ export function createScene(aw: number, ah: number, opts: SceneOptions = {}): Sc
                 points: bakedShadowFor(e.volume, qYaw, Mc, rbx, rby, rbz, camera.squash),
               });
             } else {
-              shadowList.push({ vol: e.volume, M: Mc, bx: e.x + rbx, by: e.y + rby, bz: e.z + rbz });
+              // Snap the entity anchor to the same integer pixel the sprite blits at, so the shadow
+              // doesn't shift by a pixel when an entity leaves z = 0.
+              const ax = Math.round(q.originX + e.x) - q.originX;
+              const ay = Math.round(q.originY + e.y * camera.squash) - q.originY;
+              shadowList.push({ vol: e.volume, M: Mc, bx: ax + rbx, by: ay / camera.squash + rby, bz: e.z + rbz });
             }
           }
           continue;
@@ -402,6 +462,8 @@ export function createScene(aw: number, ah: number, opts: SceneOptions = {}): Sc
       }
       if (scene.outline) applyOutlines(stage, scene.outlineOpts);
 
+      cachedCount = 0;
+      const hasLiveAny = liveList.length > 0;
       if (cachedList.length > 0) {
         cachedList.sort((a, b) => camera.depthOf(a.y, a.z) - camera.depthOf(b.y, b.z));
         const hasLive = liveList.length > 0;
@@ -410,9 +472,15 @@ export function createScene(aw: number, ah: number, opts: SceneOptions = {}): Sc
           const sp = e.cache.get(e.yaw);
           const sx = q.originX + e.x;
           const sy = q.originY + e.y * camera.squash - e.z * camera.lift;
-          blitCachedSprite(stage, sp, sx, sy, camera.depthOf(e.y, e.z), { ignoreZ: !hasLive, id: e.pickId << 7 });
+          const bd = camera.depthOf(e.y, e.z);
+          blitCachedSprite(stage, sp, sx, sy, bd, { ignoreZ: !hasLive });
+          let rec = cachedDraws[cachedCount];
+          if (!rec) { rec = { entity: e, sp, cx: 0, cy: 0, depth: 0 }; cachedDraws.push(rec); }
+          rec.entity = e; rec.sp = sp; rec.cx = Math.round(sx); rec.cy = Math.round(sy); rec.depth = bd;
+          cachedCount++;
         }
       }
+      cachedHadLive = hasLiveAny;
       if (onAfterOutlines) onAfterOutlines(stage, q.originX, q.originY);
       return q;
     },

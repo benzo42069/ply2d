@@ -158,6 +158,54 @@ export function blitCachedSprite(
   const meta = flags !== undefined && (id !== 0 || sp.hasEmissive === true);
   const inside = bx0 >= 0 && by0 >= 0 && bx1 < aw && by1 < ah;
   let off = 0;
+  if (!meta) {
+    // Legacy fast paths (byte-for-byte the 0.1.x loops): no id/emissive bookkeeping.
+    if (inside && ignoreZ) {
+      for (let r = 0; r < runCount; r++) {
+        const ro = r * 3;
+        const dst = (cy + runs[ro]) * aw + cx + runs[ro + 1];
+        const len = runs[ro + 2];
+        for (let k = 0; k < len; k++) buf32[dst + k] = px[off + k];
+        off += len;
+      }
+    } else if (inside) {
+      for (let r = 0; r < runCount; r++) {
+        const ro = r * 3;
+        const dst = (cy + runs[ro]) * aw + cx + runs[ro + 1];
+        const len = runs[ro + 2];
+        for (let k = 0; k < len; k++) {
+          const d = baseDepth + dz[off + k];
+          const di = dst + k;
+          if (d > zBuf[di]) { zBuf[di] = d; buf32[di] = px[off + k]; idBuf[di] = 0; emiBuf[di] = 0; }
+        }
+        off += len;
+      }
+    } else {
+      for (let r = 0; r < runCount; r++) {
+        const ro = r * 3;
+        const py = cy + runs[ro], len = runs[ro + 2];
+        if (py >= 0 && py < ah) {
+          const xs = cx + runs[ro + 1];
+          const k0 = xs < 0 ? -xs : 0;
+          const k1 = xs + len > aw ? aw - xs : len;
+          const row = py * aw + xs;
+          if (ignoreZ) {
+            for (let k = k0; k < k1; k++) buf32[row + k] = px[off + k];
+          } else {
+            for (let k = k0; k < k1; k++) {
+              const d = baseDepth + dz[off + k];
+              const di = row + k;
+              if (d > zBuf[di]) { zBuf[di] = d; buf32[di] = px[off + k]; idBuf[di] = 0; emiBuf[di] = 0; }
+            }
+          }
+        }
+        off += len;
+      }
+    }
+    if (!ignoreZ && stage.markDirty) stage.markDirty(bx0, by0, bx1, by1);
+    return;
+  }
+  // Metadata path: restore solid-pixel ids and emissive flags.
   for (let r = 0; r < runCount; r++) {
     const ro = r * 3;
     const py = cy + runs[ro], len = runs[ro + 2];
@@ -167,17 +215,13 @@ export function blitCachedSprite(
     const k1 = inside || xs + len <= aw ? len : aw - xs;
     const row = py * aw + xs;
     if (ignoreZ) {
-      if (meta) {
-        for (let k = k0; k < k1; k++) {
-          const di = row + k, f = flags![off + k];
-          buf32[di] = px[off + k];
-          idBuf[di] = (f & 1) ? id : 0;
-          emiBuf[di] = (f >> 1) & 1;
-        }
-      } else {
-        for (let k = k0; k < k1; k++) buf32[row + k] = px[off + k];
+      for (let k = k0; k < k1; k++) {
+        const di = row + k, f = flags![off + k];
+        buf32[di] = px[off + k];
+        idBuf[di] = (f & 1) ? id : 0;
+        emiBuf[di] = (f >> 1) & 1;
       }
-    } else if (meta) {
+    } else {
       for (let k = k0; k < k1; k++) {
         const d = baseDepth + dz[off + k];
         const di = row + k;
@@ -186,16 +230,10 @@ export function blitCachedSprite(
           zBuf[di] = d; buf32[di] = px[off + k]; idBuf[di] = (f & 1) ? id : 0; emiBuf[di] = (f >> 1) & 1;
         }
       }
-    } else {
-      for (let k = k0; k < k1; k++) {
-        const d = baseDepth + dz[off + k];
-        const di = row + k;
-        if (d > zBuf[di]) { zBuf[di] = d; buf32[di] = px[off + k]; idBuf[di] = 0; emiBuf[di] = 0; }
-      }
     }
     off += len;
   }
-  if ((!ignoreZ || meta) && stage.markDirty) stage.markDirty(bx0, by0, bx1, by1);
+  if (stage.markDirty) stage.markDirty(bx0, by0, bx1, by1);
 }
 
 /**

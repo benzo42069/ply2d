@@ -62,6 +62,50 @@ describe("Phase 1 bug fixes", () => {
     });
   }
 
+  for (const withLive of [false, true]) {
+    it(`lazy cached picking agrees with the visible pixels (${withLive ? "with" : "without"} live entities)`, () => {
+      const crate = makeCrate(), tower = makeTower();
+      const caches = new Map([[crate, cacheFor(crate)], [tower, cacheFor(tower)]]);
+      const s = createScene(160, 120, { background: 0 });
+      const placed: Array<{ id: string; vol: Volume; x: number; y: number; z: number; yaw: number }> = [];
+      for (let i = 0; i < 14; i++) {
+        const vol = i % 3 === 0 ? tower : crate;
+        const p = { id: "c" + i, vol, x: ((i * 23) % 120) - 60 + (i % 2) * 0.4, y: ((i * 17) % 80) - 40, z: i === 5 ? 6 : 0, yaw: i * 0.9 };
+        placed.push(p);
+        s.add({ id: p.id, volume: vol, cache: caches.get(vol), x: p.x, y: p.y, z: p.z, yaw: p.yaw });
+      }
+      if (withLive) { s.add({ id: "live1", volume: makeCar(), x: -10, y: 4, yaw: 0.4 }); s.add({ id: "live2", volume: crate, x: 30, y: -8, yaw: 2 }); }
+      const q = s.render();
+      const st = s.stage;
+      let checked = 0, unique = 0;
+      for (let y = 0; y < st.ah; y++) for (let x = 0; x < st.aw; x++) {
+        const i = y * st.aw + x;
+        const hit = s.pick(x, y);
+        if (st.idBuf[i] !== 0) { expect(hit?.id.startsWith("live")).toBe(true); continue; }
+        // Which cached sprites have a solid pixel here with exactly the visible colour?
+        const cands = placed.filter((p) => {
+          const sp = caches.get(p.vol)!.get(p.yaw);
+          const cx = Math.round(q.originX + p.x), cy = Math.round(q.originY + p.y * 0.68 - p.z);
+          const dx = x - cx, dy = y - cy;
+          let off = 0;
+          for (let r = 0; r < sp.runCount; r++) {
+            const len = sp.runs[r * 3 + 2];
+            if (sp.runs[r * 3] === dy && dx >= sp.runs[r * 3 + 1] && dx < sp.runs[r * 3 + 1] + len) {
+              const k = off + dx - sp.runs[r * 3 + 1];
+              return (sp.flags![k] & 1) === 1 && sp.px[k] === st.buf32[i];
+            }
+            off += len;
+          }
+          return false;
+        }).map((p) => p.id);
+        if (hit) { checked++; expect(cands).toContain(hit.id); }
+        if (cands.length === 1) { unique++; expect(hit?.id).toBe(cands[0]); }
+      }
+      expect(checked).toBeGreaterThan(400);
+      expect(unique).toBeGreaterThan(300);
+    });
+  }
+
   it("blitCachedSprite restores baked emissive flags and defaults to legacy id 0", () => {
     const tower = makeTower();
     const st = createStage(64, 64);

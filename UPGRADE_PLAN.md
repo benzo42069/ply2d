@@ -65,6 +65,11 @@ suite fails on orphaned entries.
 6. Review follow-up: cached shadows reuse per-step baked points (`bakeShadowPoints` in
    `ply2d/scene` + core `ShadowOptions.baked`), and the shadow colour pass visits only touched pixels instead of the whole
    bounding box (byte-identical output). Benchmark gains `scene_300_cached[_vol]` cases.
+7. Review round 2: cached entities are picked lazily in `scene.pick()` (span lookup at query time)
+   instead of writing ids every frame, so cached scenes without shadows cost the same as v0.1.1.
+   Cached shadows cost about 2.4 µs per entity (`shadow: false` opts out). The legacy blit loops are
+   restored verbatim for sprites without metadata. The `scene` size limit was raised by 1.7 KiB for
+   these fixes (reason recorded in `bench/size-budget.json`). Size limits may only be raised that way.
 
 **Tests:** one regression test per bug (all fail on v0.1.1, pass after).
 

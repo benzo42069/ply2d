@@ -1,19 +1,19 @@
 {
   "core-renderer": {
-    "baseline": 7009,
-    "limit": 7521
+    "baseline": 9664,
+    "limit": 10176
   },
   "core+cache": {
-    "baseline": 8104,
-    "limit": 8616
+    "baseline": 10731,
+    "limit": 11243
   },
   "controller": {
     "baseline": 8194,
-    "limit": 9423
+    "limit": 8706
   },
   "index-all": {
     "baseline": 14044,
-    "limit": 16151
+    "limit": 14556
   },
   "scene": {
     "baseline": 7202,

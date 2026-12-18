@@ -1,10 +1,10 @@
 // Regression tests for Phase 1 bug fixes. Each case fails on v0.1.1.
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { createSpriteStack, createStage, drawVolumeInverse, makeLight, rotZXY } from "../src/index.js";
+import { createSpriteStack, createStage, drawProjectedShadow, drawVolumeInverse, makeLight, rotZXY } from "../src/index.js";
 import type { Stage, Volume } from "../src/index.js";
 import { bakeSpanSprite, blitCachedSprite, createTurntableCache } from "../src/cache.js";
-import { createScene, MAX_SCENE_ENTITIES } from "../src/scene.js";
-import { makeCrate, makeTower } from "./fixtures.js";
+import { bakeShadowPoints, createScene, MAX_SCENE_ENTITIES } from "../src/scene.js";
+import { makeCar, makeCrate, makeHull, makeTower } from "./fixtures.js";
 
 function cacheFor(vol: Volume, steps = 36) {
   const light = makeLight(undefined, 0.68);
@@ -79,6 +79,26 @@ describe("Phase 1 bug fixes", () => {
     expect(Array.from(dst.buf32)).toEqual(Array.from(st.buf32));
   });
 
+  it("baked shadow points reproduce drawProjectedShadow exactly at integer anchors", () => {
+    const cases: Array<[Volume, Record<string, number>, Record<string, unknown>]> = [
+      [makeCar(), { yaw: 0.8 }, {}],
+      [makeTower(), { yaw: 2.1, swayX: 2.5, swayY: -1 }, { shiftX: 0.6, shiftY: 0.1 }],
+      [makeHull(), { yaw: 4 }, { squash: 0.5 }],
+      [makeCar(), { yaw: 1.3, sliceSpread: 2 }, { stride: 1 }],
+    ];
+    for (const [vol, pose, opt] of cases) {
+      const M = rotZXY(pose.yaw, 0, 0);
+      const inst = { vol, M, bx: -vol.pivot[0], by: -vol.pivot[1], bz: 0, swayX: pose.swayX, swayY: pose.swayY, sliceSpread: pose.sliceSpread, spreadZ0: 4 };
+      const live = createStage(120, 120), baked = createStage(120, 120);
+      live.clear(0); baked.clear(0);
+      drawProjectedShadow(live, [inst], { originX: 60, originY: 69, ...opt });
+      drawProjectedShadow(baked, [], { originX: 0, originY: 0, ...opt, baked: [{ x: 60, y: 69, points: bakeShadowPoints(inst, opt) }] });
+      expect(count(live, (i) => live.shBuf[i] !== 0)).toBeGreaterThan(30);
+      expect(Array.from(baked.shBuf)).toEqual(Array.from(live.shBuf));
+      expect(Array.from(baked.buf32)).toEqual(Array.from(live.buf32));
+    }
+  });
+
   it(`scene throws a clear RangeError beyond ${MAX_SCENE_ENTITIES} entities instead of reusing pick IDs`, () => {
     const s = createScene(16, 16);
     for (let i = 0; i < MAX_SCENE_ENTITIES; i++) s.add({ id: "e" + i });
@@ -122,5 +142,8 @@ describe("controller fixes", () => {
     expect(observers.length).toBe(2);
     ctrl.destroy();
     expect(observers[1].disconnected).toBe(true);
+    ctrl.update({ pauseOffscreen: false });
+    ctrl.update({ pauseOffscreen: true });
+    expect(observers.length).toBe(2); // no observer is created after destroy()
   });
 });

@@ -24,6 +24,8 @@ jobs:
       - run: pip install pillow numpy
       - run: npm run check
       - run: npm test
+      - name: Generated runtime bundle is committed (plan rule 5)
+        run: git diff --exit-code skills/sprite-stacking/scripts/runtime.js
       - run: npm run test:py
       - run: npm run size
       - name: Benchmark (informational)

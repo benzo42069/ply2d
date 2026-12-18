@@ -20,8 +20,11 @@ Branch: `upgrade/engine-v0.2`. One commit (or a few) per phase. Each phase ends 
 2. **Keep the core small.** The `ply2d` renderer entry (6.9 KiB gzip today) may grow by at most
    0.5 KiB. New features go in their own subpath exports (`ply2d/anim`, `ply2d/post`,
    `ply2d/worker`, …). Size budgets are enforced by a script.
-3. **No performance regressions.** Live render of the benchmark car must stay within 5% of
-   the Phase 0 baseline; fast paths in `raster.ts` keep their current shape.
+3. **No performance regressions.** Every benchmark case that does the same work as v0.1.1 must
+   stay within 5%, measured with the interleaved A/B mode (`npm run bench -- --ab <v0.1.1 checkout>`)
+   on one machine at each phase gate. CI runs the benchmark for information only (shared runners
+   are too noisy to gate on). Work that v0.1.1 skipped (e.g. cached-entity shadows) is reported
+   separately with its absolute cost.
 4. **Public API changes stay additive.** Anything that breaks compatibility is listed in CHANGELOG.md.
 5. The generated runtime bundle (`skills/sprite-stacking/scripts/runtime.js`) is rebuilt and
    committed whenever `src/` changes.
@@ -41,6 +44,8 @@ Branch: `upgrade/engine-v0.2`. One commit (or a few) per phase. Each phase ends 
 - Fix `npm run dev` (it will point at the Phase 6 playground; until then, the vanilla example).
 
 **Done when:** clean clone → `npm ci && npm test` passes; CI file in place; baseline and goldens committed.
+Goldens are generated from the untouched v0.1.1 source (not from changed code), and the golden
+suite fails on orphaned entries.
 
 ## Phase 1: Bug fixes
 
@@ -53,10 +58,13 @@ Branch: `upgrade/engine-v0.2`. One commit (or a few) per phase. Each phase ends 
    `RangeError` instead of reusing ID 1; documented limit. (Widening `idBuf` is deferred: it
    costs memory and changes the public `Stage` type.)
 4. Controller: `R` key duplicated `reset()` logic (now shared; R reports `onPoseChange`,
-   programmatic `reset()` stays silent and now reschedules); `update({ pauseOffscreen })` was
-   ignored after creation (observer now attaches/detaches live).
+   programmatic `reset()` stays silent); `update({ pauseOffscreen })` was ignored after
+   creation (observer now attaches/detaches live, never after `destroy()`).
 5. Turntable caches expose `quantize(yaw)` and sprites carry per-pixel `flags` (solid/emissive),
    both additive.
+6. Review follow-up: cached shadows reuse per-step baked points (`bakeShadowPoints` in
+   `ply2d/scene` + core `ShadowOptions.baked`), and the shadow colour pass visits only touched pixels instead of the whole
+   bounding box (byte-identical output). Benchmark gains `scene_300_cached[_vol]` cases.
 
 **Tests:** one regression test per bug (all fail on v0.1.1, pass after).
 

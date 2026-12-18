@@ -184,6 +184,11 @@ export interface ShadowOptions {
   dither?: boolean;
   /** Override surface voxel sampling stride (use 1 to preserve thin 1-voxel wings). */
   stride?: number;
+  /**
+   * Pre-projected shadows from `bakeShadowPoints`, splatted at integer stage anchors `(x, y)`.
+   * Merged with `instances` (overlaps keep the nearer shade) before the colour pass.
+   */
+  baked?: ReadonlyArray<{ x: number; y: number; points: Int16Array }>;
 }
 
 export interface OutlineOptions {
@@ -201,7 +206,8 @@ export interface SpanSprite {
   dz: Float32Array;
   /**
    * Per-pixel flags parallel to `px`: bit 0 = solid voxel pixel (not outline ink),
-   * bit 1 = emissive. Absent on sprites baked by older versions.
+   * bit 1 = emissive. Absent on sprites baked by older versions. "Solid" means the source stage had a
+   * non-zero `idBuf` there, so a renderFn that draws with `partId: 0` produces sprites that are never pickable.
    */
   flags?: Uint8Array;
   /** True when any baked pixel is emissive. */
@@ -225,15 +231,19 @@ export interface BlitCachedOptions {
   /** Skip depth reads/writes (instances already Y-sorted). Default `false`. */
   ignoreZ?: boolean;
   /**
-   * Raw ID (`partId << 7`) written into `idBuf` for solid sprite pixels so they are pickable and
-   * outline-aware. Default `0` (legacy behavior: cached pixels read as background).
+   * Raw ID (`partId << 7`) written into `idBuf` for solid sprite pixels so they are pickable
+   * (and visible to any id-based pass you run afterwards, e.g. in `onAfterOutlines`). Default `0`
+   * (legacy behavior: cached pixels read as background).
    */
   id?: number;
 }
 
 export interface TurntableCache {
   steps: number;
-  /** Yaw (radians) actually rendered for `angleRad` after quantization to `steps`. */
+  /**
+   * Yaw (radians, in `[0, 2π)`) actually rendered for `angleRad` after quantization to `steps`.
+   * Optional for custom implementations; scenes use it to align cached-entity shadows with the sprite.
+   */
   quantize?(angleRad: number): number;
   get(angleRad: number): SpanSprite;
   clear(): void;

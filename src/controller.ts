@@ -473,7 +473,7 @@ export function createSpriteStack(canvas: HTMLCanvasElement, initial: SpriteStac
 
   let io: IntersectionObserver | null = null;
   const syncObserver = () => {
-    const want = (opts.pauseOffscreen ?? true) && typeof globalThis.IntersectionObserver === "function";
+    const want = !destroyed && (opts.pauseOffscreen ?? true) && typeof globalThis.IntersectionObserver === "function";
     if (want && !io) {
       io = new globalThis.IntersectionObserver((entries) => {
         inView = entries.some((en) => en.isIntersecting);

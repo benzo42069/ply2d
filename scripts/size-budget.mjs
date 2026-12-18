@@ -10,8 +10,9 @@ const budgetFile = path.join(root, "bench", "size-budget.json");
 
 // name -> import statement measured (tree-shaken through dist/)
 const ENTRIES = {
-  "core-renderer": `export { createStage, drawVolumeInverse, drawProjectedShadow, applyOutlines, makeLight, decodeStripVolume } from "./dist/index.js";`,
-  "core+cache": `export { createStage, drawVolumeInverse, drawProjectedShadow, applyOutlines, makeLight, decodeStripVolume } from "./dist/index.js"; export { createTurntableCache, blitCachedSprite } from "./dist/cache.js";`,
+  // README "renderer only" row: stage, rasterizer, shadows, outlines, decals, stage compositing, volume decode/build.
+  "core-renderer": `export { createStage, compositeStage, drawVolumeInverse, drawProjectedShadow, applyOutlines, drawDecal, makeLight, decodeStripVolume, createVolume } from "./dist/index.js";`,
+  "core+cache": `export { createStage, compositeStage, drawVolumeInverse, drawProjectedShadow, applyOutlines, drawDecal, makeLight, decodeStripVolume, createVolume } from "./dist/index.js"; export { createTurntableCache, blitCachedSprite } from "./dist/cache.js";`,
   "controller": `export { createSpriteStack } from "./dist/index.js";`,
   "index-all": `export * from "./dist/index.js";`,
   "scene": `export * from "./dist/scene.js";`,
@@ -60,8 +61,9 @@ if (write) {
   const next = { ...budget };
   for (const [name, gz] of Object.entries(results)) {
     if (!next[name]) {
-      // Core entries may grow 512 bytes; everything else 15% headroom for planned features.
-      const slack = name.startsWith("core") ? 512 : Math.round(gz * 0.15);
+      // The \`ply2d\` entry (core-*, controller, index-all) may grow 512 bytes total (plan rule 2);
+      // feature subpaths get 15% headroom.
+      const slack = name.startsWith("core") || name === "controller" || name === "index-all" ? 512 : Math.round(gz * 0.15);
       next[name] = { baseline: gz, limit: gz + slack };
     }
   }

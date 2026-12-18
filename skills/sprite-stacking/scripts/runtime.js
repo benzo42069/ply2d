@@ -965,6 +965,16 @@ function drawVolumeInverse(stage, vol, inst, ctx) {
     );
   }
 }
+var shTouched = new Int32Array(4096);
+var pushTouched = (idx, n) => {
+  if (n === shTouched.length) {
+    const g = new Int32Array(n * 2);
+    g.set(shTouched);
+    shTouched = g;
+  }
+  shTouched[n] = idx;
+  return n + 1;
+};
 function drawProjectedShadow(stage, instances, {
   originX,
   originY,
@@ -974,11 +984,34 @@ function drawProjectedShadow(stage, instances, {
   nearCol = packRgba(204, 210, 218),
   farCol = packRgba(228, 232, 238),
   dither = false,
-  stride: strideOverride
+  stride: strideOverride,
+  baked
 }) {
   const { aw, ah, buf32, shBuf } = stage;
   shBuf.fill(0);
   let sMinX = aw, sMinY = ah, sMaxX = -1, sMaxY = -1;
+  let nTouched = 0;
+  if (baked) {
+    for (let bi = 0; bi < baked.length; bi++) {
+      const { x: axr, y: ayr, points } = baked[bi];
+      const ax = Math.round(axr), ay = Math.round(ayr);
+      for (let k = 0; k < points.length; k += 3) {
+        const sxp = ax + points[k], syp = ay + points[k + 1];
+        if (sxp < 0 || sxp >= aw || syp < 0 || syp >= ah) continue;
+        const val = points[k + 2];
+        const idx = syp * aw + sxp;
+        const cur = shBuf[idx];
+        if (val > cur) {
+          if (cur === 0) nTouched = pushTouched(idx, nTouched);
+          shBuf[idx] = val;
+        }
+        if (sxp < sMinX) sMinX = sxp;
+        if (sxp > sMaxX) sMaxX = sxp;
+        if (syp < sMinY) sMinY = syp;
+        if (syp > sMaxY) sMaxY = syp;
+      }
+    }
+  }
   for (let ii = 0; ii < instances.length; ii++) {
     const inst = instances[ii];
     const { vol, M, bx, by, bz, sliceSpread = 1, spreadZ0 = 0, swayX = 0, swayY = 0, swayPow = 1.85 } = inst;
@@ -1003,7 +1036,11 @@ function drawProjectedShadow(stage, instances, {
       if (sxp >= 0 && sxp < aw && syp >= 0 && syp < ah) {
         const val = wz < 9 ? 2 : 1;
         const idx = syp * aw + sxp;
-        if (val > shBuf[idx]) shBuf[idx] = val;
+        const cur = shBuf[idx];
+        if (val > cur) {
+          if (cur === 0) nTouched = pushTouched(idx, nTouched);
+          shBuf[idx] = val;
+        }
         if (sxp < sMinX) sMinX = sxp;
         if (sxp > sMaxX) sMaxX = sxp;
         if (syp < sMinY) sMinY = syp;
@@ -1012,14 +1049,14 @@ function drawProjectedShadow(stage, instances, {
     }
   }
   if (sMaxX < sMinX) return;
-  for (let py = sMinY; py <= sMaxY; py++) {
-    const row = py * aw, bRow = (py & 3) << 2;
-    for (let px = sMinX; px <= sMaxX; px++) {
-      const v = shBuf[row + px];
-      if (!v) continue;
-      if (dither && BAYER4[bRow | px & 3] >= (v === 2 ? 12 : 8)) continue;
-      buf32[row + px] = v === 2 ? nearCol : farCol;
+  for (let t = 0; t < nTouched; t++) {
+    const idx = shTouched[t];
+    const v = shBuf[idx];
+    if (dither) {
+      const py = idx / aw | 0, px = idx - py * aw;
+      if (BAYER4[(py & 3) << 2 | px & 3] >= (v === 2 ? 12 : 8)) continue;
     }
+    buf32[idx] = v === 2 ? nearCol : farCol;
   }
   if (stage.markDirty) stage.markDirty(sMinX, sMinY, sMaxX, sMaxY);
 }

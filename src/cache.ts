@@ -137,8 +137,8 @@ export function createTurntableCache(
 /**
  * Blit a span-packed sprite into `stage` at integer `(x, y)`. Set `ignoreZ: true` when instances
  * are already Y-sorted for pure opaque-run writes with zero depth reads/writes. Pass `id`
- * (`partId << 7`) to make the sprite pickable and visible to outline/crease passes; emissive
- * flags baked into the sprite are restored into `emiBuf` either way.
+ * (`partId << 7`) to make the sprite pickable via `stage.pick`; emissive flags baked into the
+ * sprite are restored into `emiBuf` either way.
  */
 export function blitCachedSprite(
   stage: Stage,

@@ -6,11 +6,57 @@ import type {
   Light,
   OutlineOptions,
   ShadowInstance,
+  ShadowOptions,
   Stage,
   TurntableCache,
   Vec2,
   Volume,
 } from "./types.js";
+
+/**
+ * Pre-project an instance's ground shadow once into unique integer pixel offsets
+ * (`dx, dy, level` triples, level 2 = near, 1 = far) relative to the stage anchor
+ * `(round(originX + bx'), round(originY + by' * squash))`, for reuse via `ShadowOptions.baked`.
+ * Matches `drawProjectedShadow` exactly when the anchor is an integer pixel. `inst.bx/by/bz` are
+ * relative to the anchor (i.e. exclude the entity's world position).
+ */
+export function bakeShadowPoints(
+  inst: ShadowInstance,
+  { squash = 0.68, shiftX = 0.40, shiftY = 0.22, stride: strideOverride }: Pick<ShadowOptions, "squash" | "shiftX" | "shiftY" | "stride"> = {},
+): Int16Array {
+  const { vol, M, bx, by, bz, sliceSpread = 1.0, spreadZ0 = 0.0, swayX = 0.0, swayY = 0.0, swayPow = 1.85 } = inst;
+  const surf = vol.surf;
+  const stride = strideOverride != null && strideOverride >= 1 ? Math.floor(strideOverride) : (surf.count > 2200 ? 2 : 1);
+  const hasSway = Math.abs(swayX) > 0.02 || Math.abs(swayY) > 0.02;
+  const invH = 1.0 / Math.max(1, vol.h - 1);
+  const seen = new Map<number, number>();
+  for (let k = 0; k < surf.count; k += stride) {
+    const lx = surf.x[k], ly = surf.y[k], lz = surf.z[k];
+    let wx = bx + M[0] * lx + M[1] * ly + M[2] * lz;
+    let wy = by + M[3] * lx + M[4] * ly + M[5] * lz;
+    let wz = bz + M[6] * lx + M[7] * ly + M[8] * lz;
+    if (hasSway) {
+      const kSw = Math.pow(lz * invH, swayPow);
+      wx += swayX * kSw; wy += swayY * kSw;
+    }
+    if (sliceSpread > 1.01) wz = spreadZ0 + (wz - spreadZ0) * sliceSpread;
+    wz = Math.max(0, wz);
+    const dx = Math.round(wx + wz * shiftX);
+    const dy = Math.round((wy + wz * shiftY) * squash);
+    const key = (dx + 32768) * 65536 + (dy + 32768);
+    const val = wz < 9 ? 2 : 1;
+    const prev = seen.get(key);
+    if (prev === undefined || val > prev) seen.set(key, val);
+  }
+  const out = new Int16Array(seen.size * 3);
+  let o = 0;
+  for (const [key, val] of seen) {
+    out[o++] = Math.floor(key / 65536) - 32768;
+    out[o++] = (key % 65536) - 32768;
+    out[o++] = val;
+  }
+  return out;
+}
 
 export interface CameraBounds {
   minX: number;
@@ -109,7 +155,19 @@ export function createCamera({
 
 export interface SceneEntityInput {
   id: string;
+  /**
+   * Source voxels. Drawn live when the entity has no `cache`, or when it is pitched, rolled,
+   * swaying or exploded. With a `cache`, it is still used to cast the ground shadow.
+   */
   volume?: Volume;
+  /**
+   * Pre-rendered turntable sprite used while the entity only yaws. Cached entities are pickable
+   * and keep emissive flags. If `volume` is also set they cast a ground shadow, which assumes the
+   * cache's renderFn draws the volume pivot at the cache anchor with the scene camera's squash
+   * (as in the README). Grounded entities (`z = 0`) reuse one baked shadow per cache step
+   * (about 3 µs per entity); set `shadow: false` to skip it. Caches without `quantize` fall back to
+   * per-voxel shadows at the raw yaw, which may sit up to half a step off the sprite.
+   */
   cache?: TurntableCache;
   x?: number;
   y?: number;
@@ -187,6 +245,20 @@ export function createScene(aw: number, ah: number, opts: SceneOptions = {}): Sc
   const camera = createCamera({ squash, lift });
   const light = opts.light ?? makeLight([-0.52, -0.40, 0.75], squash);
   const entities = new Map<string, SceneEntity>();
+  // Baked cached-entity shadows: volume -> squash -> quantized yaw -> points. Bounded by cache steps.
+  const shadowBake = new WeakMap<Volume, Map<number, Map<number, Int16Array>>>();
+  const bakedShadowFor = (vol: Volume, qYaw: number, M: ReturnType<typeof rotZXY>, bx: number, by: number, bz: number, sq: number): Int16Array => {
+    let bySq = shadowBake.get(vol);
+    if (!bySq) { bySq = new Map(); shadowBake.set(vol, bySq); }
+    let byYaw = bySq.get(sq);
+    if (!byYaw) { byYaw = new Map(); bySq.set(sq, byYaw); }
+    let pts = byYaw.get(qYaw);
+    if (!pts) {
+      pts = bakeShadowPoints({ vol, M, bx, by, bz }, { squash: sq });
+      byYaw.set(qYaw, pts);
+    }
+    return pts;
+  };
   const byPickId = new Map<number, SceneEntity>();
   let nextPickId = 1;
 
@@ -266,6 +338,7 @@ export function createScene(aw: number, ah: number, opts: SceneOptions = {}): Sc
       if (onBeforeEntities) onBeforeEntities(stage, q.originX, q.originY);
 
       const shadowList: ShadowInstance[] = [];
+      const bakedList: Array<{ x: number; y: number; points: Int16Array }> = [];
       const liveList: Array<{ entity: SceneEntity; vol: Volume; M: ReturnType<typeof rotZXY>; bx: number; by: number; bz: number }> = [];
       const cachedList: SceneEntity[] = [];
 
@@ -273,18 +346,25 @@ export function createScene(aw: number, ah: number, opts: SceneOptions = {}): Sc
         if (!e.visible) continue;
         if (e.cache && Math.abs(e.pitch) < 1e-4 && Math.abs(e.roll) < 1e-4 && e.sliceSpread <= 1.01 && Math.abs(e.swayX) < 0.02 && Math.abs(e.swayY) < 0.02) {
           cachedList.push(e);
-          // Cached sprites still cast a ground shadow when the source volume is known. The shadow uses
-          // the cache's quantized yaw so it matches the baked sprite (assumes the cache renderFn
-          // draws the volume pivot at the cache anchor, like the README examples).
+          // Cached sprites still cast a ground shadow when the source volume is known (see the
+          // `SceneEntityInput.cache` docs for the assumptions). Grounded entities (z = 0) with a
+          // quantizing cache reuse a per-step baked shadow; others project voxel by voxel.
           if (scene.shadows && e.shadow && e.volume) {
-            const Mc = rotZXY(e.cache.quantize ? e.cache.quantize(e.yaw) : e.yaw, 0, 0);
+            const qYaw = e.cache.quantize ? e.cache.quantize(e.yaw) : e.yaw;
+            const Mc = rotZXY(qYaw, 0, 0);
             const [cpx, cpy, cpz] = e.volume.pivot;
-            shadowList.push({
-              vol: e.volume, M: Mc,
-              bx: e.x - (Mc[0] * cpx + Mc[1] * cpy + Mc[2] * cpz),
-              by: e.y - (Mc[3] * cpx + Mc[4] * cpy + Mc[5] * cpz),
-              bz: e.z - (Mc[6] * cpx + Mc[7] * cpy + Mc[8] * cpz),
-            });
+            const rbx = -(Mc[0] * cpx + Mc[1] * cpy + Mc[2] * cpz);
+            const rby = -(Mc[3] * cpx + Mc[4] * cpy + Mc[5] * cpz);
+            const rbz = -(Mc[6] * cpx + Mc[7] * cpy + Mc[8] * cpz);
+            if (e.cache.quantize && e.z === 0) {
+              bakedList.push({
+                x: q.originX + e.x,
+                y: q.originY + e.y * camera.squash,
+                points: bakedShadowFor(e.volume, qYaw, Mc, rbx, rby, rbz, camera.squash),
+              });
+            } else {
+              shadowList.push({ vol: e.volume, M: Mc, bx: e.x + rbx, by: e.y + rby, bz: e.z + rbz });
+            }
           }
           continue;
         }
@@ -300,8 +380,8 @@ export function createScene(aw: number, ah: number, opts: SceneOptions = {}): Sc
         }
       }
 
-      if (shadowList.length > 0) {
-        drawProjectedShadow(stage, shadowList, { originX: q.originX, originY: q.originY, squash: camera.squash });
+      if (shadowList.length > 0 || bakedList.length > 0) {
+        drawProjectedShadow(stage, shadowList, { originX: q.originX, originY: q.originY, squash: camera.squash, baked: bakedList });
       }
       const drawCtx = {
         originX: q.originX,

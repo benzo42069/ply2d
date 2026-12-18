@@ -1,0 +1,103 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>ply2d playground</title>
+    <style>
+      :root { --bg: #14151d; --panel: #1c1e29; --line: #2c2f3f; --ink: #e8e6df; --dim: #8c8a9b; --accent: #ffb454; --accent2: #7ad7ff; }
+      * { box-sizing: border-box; }
+      body { margin: 0; min-height: 100svh; background: var(--bg); color: var(--ink); font: 13px/1.45 ui-monospace, SFMono-Regular, Menlo, monospace; display: grid; grid-template-columns: 1fr 320px; }
+      main { position: relative; display: grid; place-items: center; overflow: hidden; }
+      main.drag::after { content: "drop .vox · .glb · .obj · .aseprite · .png strip · .stack.json"; position: absolute; inset: 16px; border: 2px dashed var(--accent); border-radius: 12px; display: grid; place-items: center; color: var(--accent); background: #14151dcc; }
+      #stage { max-width: 100%; max-height: calc(100svh - 80px); }
+      #hud { position: absolute; left: 16px; bottom: 14px; color: var(--dim); }
+      #hud b { color: var(--ink); font-weight: 600; }
+      aside { background: var(--panel); border-left: 1px solid var(--line); padding: 14px 16px 40px; overflow-y: auto; max-height: 100svh; }
+      h1 { font-size: 15px; margin: 0 0 2px; letter-spacing: .04em; }
+      h1 span { color: var(--accent); }
+      .sub { color: var(--dim); margin: 0 0 14px; }
+      fieldset { border: 1px solid var(--line); border-radius: 8px; margin: 0 0 12px; padding: 10px 12px 12px; }
+      legend { color: var(--accent2); padding: 0 6px; font-size: 11px; text-transform: uppercase; letter-spacing: .1em; }
+      label { display: grid; grid-template-columns: 96px 1fr 44px; align-items: center; gap: 8px; margin: 6px 0; color: var(--dim); }
+      label.check { grid-template-columns: 96px 1fr; }
+      label output { color: var(--ink); text-align: right; font-variant-numeric: tabular-nums; }
+      input[type=range] { width: 100%; accent-color: var(--accent); }
+      select, button, input[type=number] { background: #252837; color: var(--ink); border: 1px solid var(--line); border-radius: 6px; padding: 5px 8px; font: inherit; }
+      button { cursor: pointer; }
+      button:hover { border-color: var(--accent); }
+      button.primary { background: var(--accent); color: #1a1408; border-color: var(--accent); font-weight: 600; }
+      .row { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
+      .models button { flex: 1 1 30%; }
+      .note { color: var(--dim); font-size: 11px; margin: 6px 0 0; }
+      #err { color: #ff7a7a; white-space: pre-wrap; margin: 6px 0 0; }
+      @media (max-width: 820px) { body { grid-template-columns: 1fr; } aside { max-height: none; border-left: 0; border-top: 1px solid var(--line); } }
+    </style>
+  </head>
+  <body>
+    <main id="drop">
+      <canvas id="stage" aria-label="ply2d preview"></canvas>
+      <div id="hud"></div>
+    </main>
+    <aside>
+      <h1>ply2d <span>playground</span></h1>
+      <p class="sub">Zero-WebGL sprite stacking. Drag to orbit, click to explode, drop a model anywhere.</p>
+
+      <fieldset>
+        <legend>Model</legend>
+        <div class="row models">
+          <button data-model="car">Coupe</button>
+          <button data-model="house">Cottage</button>
+          <button data-model="lamp">Lamp</button>
+          <button data-model="walker">Walker (anim)</button>
+          <button id="open">Open file…</button>
+        </div>
+        <input id="file" type="file" hidden accept=".vox,.glb,.obj,.ase,.aseprite,.png,.json" />
+        <label>Strip slices <input id="slices" type="number" min="1" max="512" value="14" /><span></span></label>
+        <p class="note">Slices is only needed for raw PNG strips without a manifest.</p>
+        <p id="err"></p>
+      </fieldset>
+
+      <fieldset>
+        <legend>Look</legend>
+        <label>Shading <select id="shading"></select><span></span></label>
+        <label class="check">AO <span><input id="ao" type="checkbox" checked /> baked occlusion</span></label>
+        <label>AO strength <input id="aoStrength" type="range" min="0.5" max="3" step="0.25" value="1" /><output></output></label>
+        <label class="check">Glow <span><input id="glow" type="checkbox" checked /> bloom on emissive</span></label>
+        <label>Glow radius <input id="glowRadius" type="range" min="1" max="10" step="1" value="4" /><output></output></label>
+        <label>Glow rings <input id="glowLevels" type="range" min="0" max="5" step="1" value="0" /><output></output></label>
+        <label>Background <select id="bg"><option value="#14151d">Night</option><option value="#f4f2ec">Paper</option><option value="transparent">Transparent</option></select><span></span></label>
+      </fieldset>
+
+      <fieldset>
+        <legend>View</legend>
+        <label>Scale <input id="scale" type="range" min="2" max="10" step="1" value="5" /><output></output></label>
+        <label>Squash <input id="squash" type="range" min="0.4" max="1" step="0.02" value="0.68" /><output></output></label>
+        <label>Spread <input id="spread" type="range" min="1" max="3" step="0.05" value="1" /><output></output></label>
+        <label>Auto-spin <input id="spin" type="range" min="0" max="2" step="0.05" value="0.5" /><output></output></label>
+        <label>Light angle <input id="light" type="range" min="0" max="6.28" step="0.02" value="3.8" /><output></output></label>
+        <label class="check">Outline <span><input id="outline" type="checkbox" checked /> ink + creases</span></label>
+        <label class="check">Shadow <span><input id="shadow" type="checkbox" checked /> projected</span></label>
+      </fieldset>
+
+      <fieldset id="animBox" hidden>
+        <legend>Animation</legend>
+        <label>Clip <select id="clip"></select><span></span></label>
+        <label>Speed <input id="speed" type="range" min="0" max="3" step="0.1" value="1" /><output></output></label>
+        <div class="row"><button id="playPause">Pause</button></div>
+      </fieldset>
+
+      <fieldset>
+        <legend>Destroy</legend>
+        <div class="row"><button class="primary" id="shatter">Shatter (voxels)</button><button id="explode">Explode slices</button><button id="restore">Restore</button></div>
+        <p class="note">Carves a sphere out of the live volume with <code>ply2d/edit</code> and throws the pieces with <code>createDebris</code>.</p>
+      </fieldset>
+
+      <fieldset>
+        <legend>Export</legend>
+        <div class="row"><button id="exStrip">Slice strip + manifest</button><button id="exSheet">16-dir sheet</button><button id="exPng">Frame PNG</button><button id="exFrames">All frames</button></div>
+      </fieldset>
+    </aside>
+    <script type="module" src="./main.ts"></script>
+  </body>
+</html>

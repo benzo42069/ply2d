@@ -1,0 +1,33 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        node: [20, 22]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ matrix.node }}
+          cache: npm
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: npm ci
+      - run: pip install pillow numpy
+      - run: npm run check
+      - run: npm test
+      - name: Generated runtime bundle is committed (plan rule 5)
+        run: git diff --exit-code skills/sprite-stacking/scripts/runtime.js
+      - run: npm run test:py
+      - run: npm run size
+      - name: Benchmark (informational)
+        run: npm run bench
+      - run: npm run pack:check

@@ -103,12 +103,23 @@ interface VoxModel {
   voxels: Uint8Array;
 }
 
-/**
- * Parse a MagicaVoxel `.vox` binary buffer into a `Volume` (supports `SIZE`, `XYZI`, `RGBA`,
- * `MATL` metal/glass/emissive, and `nTRN`/`nGRP`/`nSHP` scene graph transforms).
- */
-export function parseVox(input: Uint8Array | ArrayBuffer, opts: ParseVoxOptions = {}): Volume {
-  const bytes = input instanceof Uint8Array ? input : new Uint8Array(input);
+type Rot = [Vec3, Vec3, Vec3];
+interface TrnFrame { f: number; t: Vec3; r: Rot }
+type VoxNode =
+  | { kind: "trn"; child: number; frames: TrnFrame[]; hidden: boolean }
+  | { kind: "grp"; children: number[] }
+  | { kind: "shp"; models: Array<{ id: number; f: number }> };
+
+interface VoxFile {
+  models: VoxModel[];
+  nodes: Map<number, VoxNode>;
+  palette: Uint32Array;
+  matMap: Map<number, { material: MaterialId; emissive: boolean }>;
+}
+
+const ID_ROT: Rot = [[1, 0, 0], [0, 1, 0], [0, 0, 1]];
+
+function readVox(bytes: Uint8Array): VoxFile {
   if (!isVoxBytes(bytes) || bytes.length < 20) {
     throw new Error("Invalid MagicaVoxel .vox header (expected 'VOX ')");
   }
@@ -117,13 +128,7 @@ export function parseVox(input: Uint8Array | ArrayBuffer, opts: ParseVoxOptions 
   let pendingSize: Vec3 | null = null;
   let palette = DEFAULT_VOX_PALETTE;
   const matMap = new Map<number, { material: MaterialId; emissive: boolean }>();
-
-  type Node =
-    | { kind: "trn"; child: number; t: Vec3; r: [Vec3, Vec3, Vec3]; hidden: boolean }
-    | { kind: "grp"; children: number[] }
-    | { kind: "shp"; modelIds: number[] };
-  const nodes = new Map<number, Node>();
-  const idRot: [Vec3, Vec3, Vec3] = [[1, 0, 0], [0, 1, 0], [0, 0, 1]];
+  const nodes = new Map<number, VoxNode>();
 
   const walk = (start: number, end: number) => {
     let off = start;
@@ -165,20 +170,25 @@ export function parseVox(input: Uint8Array | ArrayBuffer, opts: ParseVoxOptions 
         const [attrs, afterAttrs] = readDict(bytes, dv, cStart + 4);
         const child = dv.getInt32(afterAttrs, true);
         const numFrames = dv.getInt32(afterAttrs + 12, true);
-        let t: Vec3 = [0, 0, 0];
-        let r = idRot;
-        if (numFrames > 0) {
-          const [f0] = readDict(bytes, dv, afterAttrs + 16);
-          if (f0._t) {
-            const parts = f0._t.trim().split(/\s+/).map(Number);
+        const frames: TrnFrame[] = [];
+        let p = afterAttrs + 16;
+        for (let fi = 0; fi < numFrames && p + 4 <= cEnd; fi++) {
+          const [fd, nextP] = readDict(bytes, dv, p);
+          p = nextP;
+          let t: Vec3 = [0, 0, 0];
+          let r = ID_ROT;
+          if (fd._t) {
+            const parts = fd._t.trim().split(/\s+/).map(Number);
             if (parts.length === 3 && parts.every(Number.isFinite)) t = [parts[0], parts[1], parts[2]];
           }
-          if (f0._r !== undefined) {
-            const rb = Number(f0._r);
+          if (fd._r !== undefined) {
+            const rb = Number(fd._r);
             if (Number.isInteger(rb)) r = decodeVoxRotation(rb);
           }
+          const f = fd._f !== undefined && Number.isFinite(Number(fd._f)) ? Number(fd._f) : 0;
+          frames.push({ f, t, r });
         }
-        nodes.set(nodeId, { kind: "trn", child, t, r, hidden: attrs._hidden === "1" });
+        nodes.set(nodeId, { kind: "trn", child, frames, hidden: attrs._hidden === "1" });
       } else if (id === "nGRP" && contentLen >= 12) {
         const nodeId = dv.getInt32(cStart, true);
         const [, afterAttrs] = readDict(bytes, dv, cStart + 4);
@@ -191,13 +201,15 @@ export function parseVox(input: Uint8Array | ArrayBuffer, opts: ParseVoxOptions 
         const [, afterAttrs] = readDict(bytes, dv, cStart + 4);
         const nModels = dv.getInt32(afterAttrs, true);
         let p = afterAttrs + 4;
-        const modelIds: number[] = [];
+        const shpModels: Array<{ id: number; f: number }> = [];
         for (let i = 0; i < nModels; i++) {
-          modelIds.push(dv.getInt32(p, true));
-          const [, nextP] = readDict(bytes, dv, p + 4);
+          const mid = dv.getInt32(p, true);
+          const [md, nextP] = readDict(bytes, dv, p + 4);
           p = nextP;
+          const f = md._f !== undefined && Number.isFinite(Number(md._f)) ? Number(md._f) : 0;
+          shpModels.push({ id: mid, f });
         }
-        nodes.set(nodeId, { kind: "shp", modelIds });
+        nodes.set(nodeId, { kind: "shp", models: shpModels });
       }
 
       if (childLen > 0) walk(cEnd, cEnd + childLen);
@@ -207,43 +219,37 @@ export function parseVox(input: Uint8Array | ArrayBuffer, opts: ParseVoxOptions 
 
   walk(8, bytes.length);
   if (models.length === 0) throw new Error("No XYZI voxel models found in .vox file");
+  return { models, nodes, palette, matMap };
+}
 
-  const colorOf = (ci: number): Color3 => {
-    const p = palette[ci & 255];
-    return [p & 255, (p >>> 8) & 255, (p >>> 16) & 255];
-  };
+/** Pick the keyframe active at `frame`: the last entry with `f <= frame`, else the first entry. */
+function keyAt<T extends { f: number }>(list: T[], frame: number): T | undefined {
+  let pick: T | undefined;
+  for (const e of list) if (e.f <= frame) pick = e;
+  return pick ?? list[0];
+}
 
-  if (opts.modelIndex !== undefined || (models.length === 1 && !nodes.has(0))) {
-    const idx = opts.modelIndex ?? 0;
-    const m = models[idx];
-    if (!m) throw new RangeError(`.vox modelIndex ${idx} out of range (found ${models.length})`);
-    const [sx, sy, sz] = m.size;
-    const vb = createVolume(sx, sy, sz, { name: opts.name ?? "vox" });
-    for (let i = 0; i + 3 < m.voxels.length; i += 4) {
-      const ci = m.voxels[i + 3];
-      const info = matMap.get(ci);
-      vb.set(m.voxels[i], m.voxels[i + 1], m.voxels[i + 2], colorOf(ci), info?.material ?? MAT_MATTE, info?.emissive ?? false);
-    }
-    return vb.build({ normals: opts.normals ?? true });
-  }
+interface Placed { pts: Array<{ x: number; y: number; z: number; ci: number }>; count: number; minX: number; minY: number; minZ: number; maxX: number; maxY: number; maxZ: number }
 
-  const placed: Array<{ x: number; y: number; z: number; ci: number }> = [];
-  let minX = Infinity, minY = Infinity, minZ = Infinity;
-  let maxX = -Infinity, maxY = -Infinity, maxZ = -Infinity;
-
-  const visit = (nodeId: number, curR: [Vec3, Vec3, Vec3], curT: Vec3, depth: number) => {
+/** Flatten the scene graph at animation `frame` into world-space voxels. */
+function placeFrame(file: VoxFile, frame: number, collect = true): Placed {
+  const { models, nodes } = file;
+  const out: Placed = { pts: [], count: 0, minX: Infinity, minY: Infinity, minZ: Infinity, maxX: -Infinity, maxY: -Infinity, maxZ: -Infinity };
+  const visit = (nodeId: number, curR: Rot, curT: Vec3, depth: number) => {
     if (depth > 64) return;
     const node = nodes.get(nodeId);
     if (!node) return;
     if (node.kind === "trn") {
       if (node.hidden) return;
-      const rt = applyRot(curR, node.t);
-      visit(node.child, mulRot(curR, node.r), [curT[0] + rt[0], curT[1] + rt[1], curT[2] + rt[2]], depth + 1);
+      const k = keyAt(node.frames, frame);
+      const t = k ? k.t : [0, 0, 0] as Vec3, r = k ? k.r : ID_ROT;
+      const rt = applyRot(curR, t);
+      visit(node.child, mulRot(curR, r), [curT[0] + rt[0], curT[1] + rt[1], curT[2] + rt[2]], depth + 1);
     } else if (node.kind === "grp") {
       for (const c of node.children) visit(c, curR, curT, depth + 1);
     } else {
-      const mid = node.modelIds[0];
-      const m = models[mid];
+      const entry = keyAt(node.models, frame);
+      const m = entry ? models[entry.id] : undefined;
       if (!m) return;
       const hx = Math.floor(m.size[0] / 2);
       const hy = Math.floor(m.size[1] / 2);
@@ -253,27 +259,158 @@ export function parseVox(input: Uint8Array | ArrayBuffer, opts: ParseVoxOptions 
         const wx = Math.round(curT[0] + rv[0]);
         const wy = Math.round(curT[1] + rv[1]);
         const wz = Math.round(curT[2] + rv[2]);
-        placed.push({ x: wx, y: wy, z: wz, ci: m.voxels[i + 3] });
-        if (wx < minX) minX = wx; if (wx > maxX) maxX = wx;
-        if (wy < minY) minY = wy; if (wy > maxY) maxY = wy;
-        if (wz < minZ) minZ = wz; if (wz > maxZ) maxZ = wz;
+        out.count++;
+        if (collect) out.pts.push({ x: wx, y: wy, z: wz, ci: m.voxels[i + 3] });
+        if (wx < out.minX) out.minX = wx; if (wx > out.maxX) out.maxX = wx;
+        if (wy < out.minY) out.minY = wy; if (wy > out.maxY) out.maxY = wy;
+        if (wz < out.minZ) out.minZ = wz; if (wz > out.maxZ) out.maxZ = wz;
       }
     }
   };
+  if (nodes.has(0)) visit(0, ID_ROT, [0, 0, 0], 0);
+  return out;
+}
 
-  if (nodes.has(0)) {
-    visit(0, idRot, [0, 0, 0], 0);
+function colorOfFn(palette: Uint32Array) {
+  return (ci: number): Color3 => {
+    const p = palette[ci & 255];
+    return [p & 255, (p >>> 8) & 255, (p >>> 16) & 255];
+  };
+}
+
+function modelVolume(file: VoxFile, idx: number, name: string, normals: boolean): Volume {
+  const m = file.models[idx];
+  if (!m) throw new RangeError(`.vox modelIndex ${idx} out of range (found ${file.models.length})`);
+  const colorOf = colorOfFn(file.palette);
+  const [sx, sy, sz] = m.size;
+  const vb = createVolume(sx, sy, sz, { name });
+  for (let i = 0; i + 3 < m.voxels.length; i += 4) {
+    const ci = m.voxels[i + 3];
+    const info = file.matMap.get(ci);
+    vb.set(m.voxels[i], m.voxels[i + 1], m.voxels[i + 2], colorOf(ci), info?.material ?? MAT_MATTE, info?.emissive ?? false);
   }
-  if (placed.length === 0) {
-    const m = models[0];
-    const vb = createVolume(m.size[0], m.size[1], m.size[2], { name: opts.name ?? "vox" });
-    return vb.build({ normals: opts.normals ?? true });
+  return vb.build({ normals });
+}
+
+function placedVolume(file: VoxFile, pl: Placed, bounds: { minX: number; minY: number; minZ: number; w: number; l: number; h: number }, name: string, normals: boolean): Volume {
+  const colorOf = colorOfFn(file.palette);
+  const vb = createVolume(bounds.w, bounds.l, bounds.h, { name });
+  for (const p of pl.pts) {
+    const info = file.matMap.get(p.ci);
+    vb.set(p.x - bounds.minX, p.y - bounds.minY, p.z - bounds.minZ, colorOf(p.ci), info?.material ?? MAT_MATTE, info?.emissive ?? false);
   }
-  const w = maxX - minX + 1, l = maxY - minY + 1, h = maxZ - minZ + 1;
-  const vb = createVolume(w, l, h, { name: opts.name ?? "vox" });
-  for (const p of placed) {
-    const info = matMap.get(p.ci);
-    vb.set(p.x - minX, p.y - minY, p.z - minZ, colorOf(p.ci), info?.material ?? MAT_MATTE, info?.emissive ?? false);
+  return vb.build({ normals });
+}
+
+/**
+ * Parse a MagicaVoxel `.vox` binary buffer into a `Volume` (supports `SIZE`, `XYZI`, `RGBA`,
+ * `MATL` metal/glass/emissive, and `nTRN`/`nGRP`/`nSHP` scene graph transforms). Animated files
+ * import their first frame; use `parseVoxFrames` for all frames.
+ */
+export function parseVox(input: Uint8Array | ArrayBuffer, opts: ParseVoxOptions = {}): Volume {
+  const bytes = input instanceof Uint8Array ? input : new Uint8Array(input);
+  const file = readVox(bytes);
+  const name = opts.name ?? "vox";
+  const normals = opts.normals ?? true;
+  if (opts.modelIndex !== undefined || (file.models.length === 1 && !file.nodes.has(0))) {
+    return modelVolume(file, opts.modelIndex ?? 0, name, normals);
   }
-  return vb.build({ normals: opts.normals ?? true });
+  const pl = placeFrame(file, 0);
+  if (pl.pts.length === 0) {
+    const m = file.models[0];
+    return createVolume(m.size[0], m.size[1], m.size[2], { name }).build({ normals });
+  }
+  return placedVolume(file, pl, { minX: pl.minX, minY: pl.minY, minZ: pl.minZ, w: pl.maxX - pl.minX + 1, l: pl.maxY - pl.minY + 1, h: pl.maxZ - pl.minZ + 1 }, name, normals);
+}
+
+function checkCells(cells: number, max = 67_108_864): void {
+  if (cells > max) throw new RangeError(`.vox animation exceeds ${max} voxel cells across frames (raise opts.maxCells)`);
+}
+
+/** Result of `parseVoxFrames`. */
+export interface VoxFrames {
+  /**
+   * One entry per animation frame, all with the same size and alignment. Frames that hold a key
+   * share the same `Volume` object.
+   */
+  frames: Volume[];
+}
+
+export interface ParseVoxFramesOptions extends Omit<ParseVoxOptions, "modelIndex"> {
+  /** Maximum number of frames returned (default 4096). */
+  maxFrames?: number;
+  /** Maximum total voxels across distinct key frames before giving up (default 20,000,000). */
+  maxVoxels?: number;
+  /**
+   * Maximum total grid cells (width x length x height) across the distinct frame volumes before
+   * giving up (default 67,108,864, about 400 MB of volume data).
+   */
+  maxCells?: number;
+}
+
+/**
+ * Parse every animation frame of a MagicaVoxel `.vox` file. Frames come from the scene graph's
+ * keyframes (`nSHP` model keys and `nTRN` transform keys, held until the next key). Files without a
+ * scene graph but with several models (older animation exports) give one frame per model. All frames
+ * share one bounding box so they line up when played back.
+ */
+export function parseVoxFrames(input: Uint8Array | ArrayBuffer, opts: ParseVoxFramesOptions = {}): VoxFrames {
+  const bytes = input instanceof Uint8Array ? input : new Uint8Array(input);
+  const file = readVox(bytes);
+  const name = opts.name ?? "vox";
+  const normals = opts.normals ?? true;
+  if (!file.nodes.has(0)) {
+    // No scene graph: each model is a frame, aligned at the origin in a shared bounding box.
+    let w = 0, l = 0, h = 0;
+    const models = file.models.slice(0, opts.maxFrames ?? 4096);
+    for (const m of models) { w = Math.max(w, m.size[0]); l = Math.max(l, m.size[1]); h = Math.max(h, m.size[2]); }
+    checkCells(w * l * h * models.length, opts.maxCells);
+    const colorOf = colorOfFn(file.palette);
+    const frames = models.map((m, i) => {
+      const vb = createVolume(w, l, h, { name: `${name}#${i}` });
+      for (let k = 0; k + 3 < m.voxels.length; k += 4) {
+        const ci = m.voxels[k + 3];
+        const info = file.matMap.get(ci);
+        vb.set(m.voxels[k], m.voxels[k + 1], m.voxels[k + 2], colorOf(ci), info?.material ?? MAT_MATTE, info?.emissive ?? false);
+      }
+      return vb.build({ normals });
+    });
+    return { frames };
+  }
+  // Distinct key times: frames between keys hold the previous key, so they share one Volume.
+  const keySet = new Set<number>([0]);
+  for (const n of file.nodes.values()) {
+    if (n.kind === "trn") for (const k of n.frames) keySet.add(Math.max(0, Math.floor(k.f)));
+    else if (n.kind === "shp") for (const k of n.models) keySet.add(Math.max(0, Math.floor(k.f)));
+  }
+  const keys = [...keySet].sort((x, y) => x - y);
+  const maxFrames = opts.maxFrames ?? 4096;
+  const count = Math.min(keys[keys.length - 1] + 1, maxFrames);
+  const usedKeys = keys.filter((k) => k < count);
+  // Pass 1: shared bounds and total size, without keeping any voxels.
+  let minX = Infinity, minY = Infinity, minZ = Infinity, maxX = -Infinity, maxY = -Infinity, maxZ = -Infinity;
+  let total = 0;
+  const maxVoxels = opts.maxVoxels ?? 20_000_000;
+  for (const k of usedKeys) {
+    const pl = placeFrame(file, k, false);
+    total += pl.count;
+    if (total > maxVoxels) throw new RangeError(`.vox animation exceeds ${maxVoxels} voxels across key frames (raise opts.maxVoxels)`);
+    if (pl.count === 0) continue;
+    minX = Math.min(minX, pl.minX); minY = Math.min(minY, pl.minY); minZ = Math.min(minZ, pl.minZ);
+    maxX = Math.max(maxX, pl.maxX); maxY = Math.max(maxY, pl.maxY); maxZ = Math.max(maxZ, pl.maxZ);
+  }
+  if (!Number.isFinite(minX)) return { frames: [parseVox(bytes, opts)] };
+  const bounds = { minX, minY, minZ, w: maxX - minX + 1, l: maxY - minY + 1, h: maxZ - minZ + 1 };
+  checkCells(bounds.w * bounds.l * bounds.h * usedKeys.length, opts.maxCells);
+  // Pass 2: one volume per key (built and released one at a time), held across the frames until the next key.
+  const byKey = new Map<number, Volume>();
+  for (const k of usedKeys) byKey.set(k, placedVolume(file, placeFrame(file, k, true), bounds, `${name}#${k}`, normals));
+  const frames: Volume[] = [];
+  let cur = byKey.get(0)!;
+  for (let f = 0; f < count; f++) {
+    const v = byKey.get(f);
+    if (v) cur = v;
+    frames.push(cur);
+  }
+  return { frames };
 }

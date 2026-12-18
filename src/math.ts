@@ -130,3 +130,15 @@ export function mulVec3(m: Mat3, x: number, y: number, z: number): Vec3 {
     m[6] * x + m[7] * y + m[8] * z,
   ];
 }
+
+/**
+ * Ground-shadow colours for a dark opaque background: a darker, slightly cooler version of it, so
+ * shadows read as shadows on night scenes. Returns null for transparent or light backgrounds, which
+ * keep their existing defaults.
+ */
+export function darkBackgroundShadows(bg: number): [near: number, far: number] | null {
+  const r = bg & 255, g = (bg >>> 8) & 255, b = (bg >>> 16) & 255;
+  if (bg >>> 24 !== 255 || r * 0.299 + g * 0.587 + b * 0.114 >= 110) return null;
+  const tone = (k: number) => packRgba(r * k, g * k, b * k + 2);
+  return [tone(0.55), tone(0.74)];
+}

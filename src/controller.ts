@@ -1,7 +1,7 @@
-import { clamp, dampedSpring, packRgba, parseColor, rotZXY, wrapAngle } from "./math.js";
+import { clamp, dampedSpring, darkBackgroundShadows, packRgba, parseColor, rotZXY, wrapAngle } from "./math.js";
 import { applyOutlines, drawProjectedShadow, drawVolumeInverse, makeLight } from "./raster.js";
 import { createStage } from "./stage.js";
-import type { ColorInput, OutlineOptions, ShadowOptions, Stage, Vec2, Vec3, Volume } from "./types.js";
+import type { ColorInput, FrameSource, OutlineOptions, ShadingModel, ShadowOptions, Stage, Vec2, Vec3, Volume } from "./types.js";
 
 /** Euler orientation of a rendered sprite stack, in radians. */
 export interface SpriteStackPose {
@@ -49,6 +49,12 @@ export type SizeProp = number | [width: number, height: number];
 export interface SpriteStackOptions {
   /** Pre-decoded 3D `Volume` to display. */
   volume?: Volume | null;
+  /**
+   * Animated frames, e.g. `createFlipbook(...)` from `ply2d/anim`. While it plays, the controller
+   * advances it every frame and draws its current volume (overrides `volume`). Paused while off-screen,
+   * `paused`, or under reduced motion.
+   */
+  frames?: FrameSource | null;
   /** Logical art-pixel canvas size (square or `[width, height]`). Auto-fits the volume when omitted. */
   size?: SizeProp;
   /** Integer display scale multiplier applied once on blit (default `4`). */
@@ -79,6 +85,24 @@ export interface SpriteStackOptions {
   lightDir?: Vec3;
   /** Minimum `|detXY|` to keep using XY slices instead of switching planes mid-bank (default `0`). */
   planeHysteresis?: number;
+  /**
+   * Cel-shading model, e.g. `SHADING_PRESETS.warm` or `createShading({...})` from `ply2d/shading`
+   * (default: the classic look).
+   */
+  shading?: ShadingModel;
+  /** Use the volume's baked ambient occlusion (`computeAO` from `ply2d/shading`) when present (default `true`). */
+  ao?: boolean;
+  /**
+   * Runs on the art-pixel stage after outlines, before the frame is shown, e.g.
+   * `(st) => applyBloom(st)` from `ply2d/post`.
+   */
+  postProcess?: (stage: Stage) => void;
+  /**
+   * Headless mode: when set, the controller keeps handling input, spin, explode and frames but draws
+   * nothing and never touches the canvas size or context; it reports each frame here instead
+   * (used by `createWorkerSpriteStack` from `ply2d/worker`).
+   */
+  onFrame?: (frame: StackFrameReport) => void;
   /** Suspend animation while preserving the current frame (default `false`). */
   paused?: boolean;
   /** Pause animation automatically while scrolled off-screen (default `true`). */
@@ -143,8 +167,9 @@ export function resolveOutline(outline: OutlineProp | undefined, isSpread: boole
 
 export function resolveShadow(shadow: ShadowProp | undefined, bgPacked: number, originX: number, originY: number, squash: number): ShadowOptions | null {
   if (shadow === false) return null;
-  const defNear = bgPacked === 0 ? packRgba(20, 24, 32, 68) : packRgba(196, 202, 212);
-  const defFar = bgPacked === 0 ? packRgba(20, 24, 32, 34) : packRgba(222, 226, 234);
+  const dark = darkBackgroundShadows(bgPacked);
+  const defNear = bgPacked === 0 ? packRgba(20, 24, 32, 68) : dark ? dark[0] : packRgba(196, 202, 212);
+  const defFar = bgPacked === 0 ? packRgba(20, 24, 32, 34) : dark ? dark[1] : packRgba(222, 226, 234);
   if (shadow === undefined || shadow === true) {
     return { originX, originY, squash, nearCol: defNear, farCol: defFar };
   }
@@ -176,6 +201,59 @@ function prefersReducedMotion(): boolean {
   return globalThis.matchMedia("(prefers-reduced-motion: reduce)").matches;
 }
 
+/** Pose and light of one rendered frame (what `renderStackFrame` needs besides the options). */
+export interface StackFrameState {
+  yaw: number;
+  pitch: number;
+  roll: number;
+  /** Total slice spread including any explode spring. */
+  spread: number;
+  lightDir: Vec3;
+}
+
+/** Frame report passed to `SpriteStackOptions.onFrame` in headless mode. */
+export interface StackFrameReport extends StackFrameState {
+  volume: Volume | null;
+  size: [number, number];
+  scale: number;
+}
+
+/**
+ * Draw one sprite-stack frame into `stage` exactly as `createSpriteStack` does (shadow, rasterize,
+ * outlines; not `postProcess`). Shared by the DOM controller and the worker renderer.
+ */
+export function renderStackFrame(
+  stage: Stage,
+  volume: Volume | null,
+  st: StackFrameState,
+  opts: Pick<SpriteStackOptions, "squash" | "spacing" | "background" | "shadow" | "outline" | "planeHysteresis" | "shading" | "ao">,
+): void {
+  const { aw, ah } = stage;
+  const squash = opts.squash ?? 0.68;
+  const spacing = opts.spacing ?? 1.0;
+  const bg = opts.background !== undefined ? parseColor(opts.background) : 0;
+  stage.clear(bg);
+  if (!volume) return;
+  const M = rotZXY(st.yaw, st.pitch, st.roll);
+  const [px, py, pz] = volume.pivot;
+  const bx = -(M[0] * px + M[1] * py + M[2] * pz);
+  const by = -(M[3] * px + M[4] * py + M[5] * pz);
+  const bz = -(M[6] * px + M[7] * py + M[8] * pz);
+  const ox = aw * 0.5;
+  const oy = ah * 0.5 + volume.h * spacing * 0.3;
+  const light = makeLight(st.lightDir, squash, opts.shading ? { shading: opts.shading } : undefined);
+  const inst = { vol: volume, M, bx, by, bz, partId: 1, sliceSpread: st.spread, spreadZ0: volume.h * 0.45 };
+  const shadowOpts = resolveShadow(opts.shadow, bg, ox, oy, squash);
+  if (shadowOpts) drawProjectedShadow(stage, [inst], shadowOpts);
+  drawVolumeInverse(stage, volume, inst, {
+    originX: ox, originY: oy, squash, lift: spacing, light,
+    planeHysteresis: opts.planeHysteresis ?? 0,
+    ao: opts.ao ?? true,
+  });
+  const outlineOpts = resolveOutline(opts.outline, st.spread > 1.05);
+  if (outlineOpts) applyOutlines(stage, outlineOpts);
+}
+
 /**
  * Mount an interactive, zero-WebGL sprite-stack turntable onto a `<canvas>`.
  * Renders at 1x art pixels and blits once at integer scale with `imageSmoothingEnabled = false`.
@@ -187,7 +265,7 @@ function prefersReducedMotion(): boolean {
  */
 export function createSpriteStack(canvas: HTMLCanvasElement, initial: SpriteStackOptions = {}): SpriteStackController {
   let opts: SpriteStackOptions = { ...initial };
-  let volume: Volume | null = initial.volume ?? null;
+  let volume: Volume | null = initial.frames?.volume ?? initial.volume ?? null;
   let [aw, ah] = fitSize(volume, opts.size);
   let scale = Math.max(1, Math.round(opts.scale ?? 4));
   let stage = createStage(aw, ah);
@@ -195,6 +273,8 @@ export function createSpriteStack(canvas: HTMLCanvasElement, initial: SpriteStac
   let offCanvas: HTMLCanvasElement | null = null;
   let offCtx: CanvasRenderingContext2D | null = null;
   let offImg: ImageData | null = null;
+  let offImgStage: Stage | null = null;
+  let offImgShared = false;
 
   const ensureBuffers = () => {
     const [nw, nh] = fitSize(volume, opts.size);
@@ -214,7 +294,18 @@ export function createSpriteStack(canvas: HTMLCanvasElement, initial: SpriteStac
       if (ctx) {
         offCanvas = c;
         offCtx = ctx;
-        offImg = ctx.createImageData(aw, ah);
+        offImg = null;
+      }
+    }
+    // Zero-copy present: an ImageData that views the stage's own pixel buffer (rebuilt when the stage is).
+    if (offCtx && (!offImg || offImgStage !== stage)) {
+      offImgStage = stage;
+      offImgShared = false;
+      try {
+        offImg = new ImageData(new Uint8ClampedArray(stage.buf32.buffer as ArrayBuffer, stage.buf32.byteOffset, stage.buf32.byteLength), aw, ah);
+        offImgShared = true;
+      } catch {
+        offImg = offCtx.createImageData(aw, ah); // environments without the ImageData constructor
       }
     }
   };
@@ -242,34 +333,26 @@ export function createSpriteStack(canvas: HTMLCanvasElement, initial: SpriteStac
   const isReduced = () => (opts.reducedMotion ?? true) && prefersReducedMotion();
 
   const render = () => {
-    ensureBuffers();
-    const squash = opts.squash ?? 0.68;
-    const spacing = opts.spacing ?? 1.0;
-    const bg = opts.background !== undefined ? parseColor(opts.background) : 0;
-    const totalSpread = Math.max(0.1, (opts.spread ?? 1.0) + spreadOffset);
-    stage.clear(bg);
-    if (volume) {
-      const M = rotZXY(yaw, pitch + tiltPitch, roll + tiltRoll);
-      const [px, py, pz] = volume.pivot;
-      const bx = -(M[0] * px + M[1] * py + M[2] * pz);
-      const by = -(M[3] * px + M[4] * py + M[5] * pz);
-      const bz = -(M[6] * px + M[7] * py + M[8] * pz);
-      const ox = aw * 0.5;
-      const oy = ah * 0.5 + volume.h * spacing * 0.3;
-      const light = makeLight(lightDir, squash);
-      const inst = { vol: volume, M, bx, by, bz, partId: 1, sliceSpread: totalSpread, spreadZ0: volume.h * 0.45 };
-      const shadowOpts = resolveShadow(opts.shadow, bg, ox, oy, squash);
-      if (shadowOpts) drawProjectedShadow(stage, [inst], shadowOpts);
-      drawVolumeInverse(stage, volume, inst, {
-        originX: ox, originY: oy, squash, lift: spacing, light,
-        planeHysteresis: opts.planeHysteresis ?? 0,
+    if (opts.onFrame) {
+      // Headless (e.g. worker-backed): report the frame state instead of drawing here.
+      const [nw, nh] = fitSize(volume, opts.size);
+      opts.onFrame({
+        volume, size: [nw, nh], scale: Math.max(1, Math.round(opts.scale ?? 4)),
+        yaw, pitch: pitch + tiltPitch, roll: roll + tiltRoll,
+        spread: Math.max(0.1, (opts.spread ?? 1.0) + spreadOffset), lightDir: [...lightDir],
       });
-      const outlineOpts = resolveOutline(opts.outline, totalSpread > 1.05);
-      if (outlineOpts) applyOutlines(stage, outlineOpts);
+      dirty = false;
+      return;
     }
+    ensureBuffers();
+    renderStackFrame(stage, volume, {
+      yaw, pitch: pitch + tiltPitch, roll: roll + tiltRoll,
+      spread: Math.max(0.1, (opts.spread ?? 1.0) + spreadOffset), lightDir,
+    }, opts);
+    if (opts.postProcess) opts.postProcess(stage);
     const displayCtx = canvas.getContext("2d");
     if (displayCtx && offCanvas && offCtx && offImg) {
-      offImg.data.set(new Uint8ClampedArray(stage.buf32.buffer, stage.buf32.byteOffset, stage.buf32.byteLength));
+      if (!offImgShared) offImg.data.set(new Uint8ClampedArray(stage.buf32.buffer, stage.buf32.byteOffset, stage.buf32.byteLength));
       offCtx.putImageData(offImg, 0, 0);
       displayCtx.clearRect(0, 0, canvas.width, canvas.height);
       displayCtx.imageSmoothingEnabled = false;
@@ -283,7 +366,8 @@ export function createSpriteStack(canvas: HTMLCanvasElement, initial: SpriteStac
     const ix = resolveInteraction(opts.interactive);
     const reduced = isReduced();
     const spin = !reduced && Math.abs(resolveAutoSpin(opts.autoSpin)) > 1e-4;
-    const moving = Math.abs(yawVel) > 1e-3 || Math.abs(spreadOffset) > 1e-3 || Math.abs(spreadVel) > 1e-3;
+    const animating = !reduced && !!opts.frames && opts.frames.playing;
+    const moving = animating || Math.abs(yawVel) > 1e-3 || Math.abs(spreadOffset) > 1e-3 || Math.abs(spreadVel) > 1e-3;
     const tilting = hovering && !reduced && (ix.tilt || ix.light);
     const settlingTilt = Math.abs(tiltPitch) > 1e-4 || Math.abs(tiltRoll) > 1e-4;
     const baseLight = opts.lightDir ?? DEFAULT_LIGHT;
@@ -306,6 +390,13 @@ export function createSpriteStack(canvas: HTMLCanvasElement, initial: SpriteStac
     const reduced = isReduced();
     const ix = resolveInteraction(opts.interactive);
     let changed = dirty;
+
+    if (opts.frames && !opts.paused && !reduced) {
+      if (opts.frames.update(dt) || opts.frames.volume !== volume) {
+        volume = opts.frames.volume;
+        changed = true;
+      }
+    }
 
     if (!dragging && !opts.paused) {
       const spin = reduced ? 0 : resolveAutoSpin(opts.autoSpin);
@@ -361,6 +452,18 @@ export function createSpriteStack(canvas: HTMLCanvasElement, initial: SpriteStac
       }
     }
     if (needsLoop()) rafId = globalThis.requestAnimationFrame(tick);
+  };
+
+  // Restart the render loop when the frame source changes outside the loop (play/seek after it idled).
+  let unsubFrames: (() => void) | null = null;
+  let subscribed: FrameSource | null = null;
+  const syncFrames = () => {
+    const f = opts.frames ?? null;
+    if (f === subscribed) return;
+    unsubFrames?.();
+    unsubFrames = null;
+    subscribed = f;
+    if (f && f.subscribe) unsubFrames = f.subscribe(() => { if (destroyed) return; dirty = true; schedule(); });
   };
 
   let ownedTabIndex = false;
@@ -438,6 +541,18 @@ export function createSpriteStack(canvas: HTMLCanvasElement, initial: SpriteStac
     schedule();
   };
 
+  const resetState = () => {
+    yaw = initial.yaw ?? 0.55;
+    pitch = initial.pitch ?? 0;
+    roll = initial.roll ?? 0;
+    yawVel = 0;
+    tiltPitch = 0;
+    tiltRoll = 0;
+    spreadOffset = 0;
+    spreadVel = 0;
+    dirty = true;
+  };
+
   const onKeyDown = (e: KeyboardEvent) => {
     const ix = resolveInteraction(opts.interactive);
     if (!ix.keyboard) return;
@@ -446,15 +561,8 @@ export function createSpriteStack(canvas: HTMLCanvasElement, initial: SpriteStac
     else if (e.key === "ArrowUp") { pitch = clamp(pitch - 0.12, -0.55, 0.55); dirty = true; e.preventDefault(); }
     else if (e.key === "ArrowDown") { pitch = clamp(pitch + 0.12, -0.55, 0.55); dirty = true; e.preventDefault(); }
     else if ((e.key === "r" || e.key === "R") && !e.metaKey && !e.ctrlKey && !e.altKey) {
-      yaw = initial.yaw ?? 0.55;
-      pitch = initial.pitch ?? 0;
-      roll = initial.roll ?? 0;
-      yawVel = 0;
-      tiltPitch = 0;
-      tiltRoll = 0;
-      spreadOffset = 0;
-      spreadVel = 0;
-      dirty = true;
+      // User-initiated: leave emitted* untouched so the next tick reports the pose change.
+      resetState();
     }
     if (dirty) schedule();
   };
@@ -467,15 +575,24 @@ export function createSpriteStack(canvas: HTMLCanvasElement, initial: SpriteStac
   canvas.addEventListener("keydown", onKeyDown);
 
   let io: IntersectionObserver | null = null;
-  if ((opts.pauseOffscreen ?? true) && typeof globalThis.IntersectionObserver === "function") {
-    io = new globalThis.IntersectionObserver((entries) => {
-      inView = entries.some((en) => en.isIntersecting);
-      if (inView) schedule();
-    });
-    io.observe(canvas);
-  }
+  const syncObserver = () => {
+    const want = !destroyed && (opts.pauseOffscreen ?? true) && typeof globalThis.IntersectionObserver === "function";
+    if (want && !io) {
+      io = new globalThis.IntersectionObserver((entries) => {
+        inView = entries.some((en) => en.isIntersecting);
+        if (inView) schedule();
+      });
+      io.observe(canvas);
+    } else if (!want && io) {
+      io.disconnect();
+      io = null;
+      inView = true;
+    }
+  };
+  syncObserver();
 
   syncDataAttrs();
+  syncFrames();
   render();
   schedule();
 
@@ -500,10 +617,13 @@ export function createSpriteStack(canvas: HTMLCanvasElement, initial: SpriteStac
     update(next) {
       opts = { ...opts, ...next };
       if (next.volume !== undefined) volume = next.volume ?? null;
+      if (next.frames) volume = next.frames.volume;
       if (next.yaw !== undefined) { yaw = next.yaw; emittedYaw = yaw; }
       if (next.pitch !== undefined) { pitch = next.pitch; emittedPitch = pitch; }
       if (next.roll !== undefined) { roll = next.roll; emittedRoll = roll; }
       if (next.lightDir) lightDir = [...next.lightDir];
+      if (next.pauseOffscreen !== undefined) syncObserver();
+      if (next.frames !== undefined) syncFrames();
       syncDataAttrs();
       dirty = true;
       render();
@@ -515,19 +635,12 @@ export function createSpriteStack(canvas: HTMLCanvasElement, initial: SpriteStac
       schedule();
     },
     reset() {
-      yaw = initial.yaw ?? 0.55;
-      pitch = initial.pitch ?? 0;
-      roll = initial.roll ?? 0;
+      resetState();
       emittedYaw = yaw;
       emittedPitch = pitch;
       emittedRoll = roll;
-      yawVel = 0;
-      tiltPitch = 0;
-      tiltRoll = 0;
-      spreadOffset = 0;
-      spreadVel = 0;
-      dirty = true;
       render();
+      schedule();
     },
     render,
     toDataURL(type = "image/png") {
@@ -540,6 +653,9 @@ export function createSpriteStack(canvas: HTMLCanvasElement, initial: SpriteStac
       }
       rafId = 0;
       io?.disconnect();
+      io = null;
+      unsubFrames?.();
+      unsubFrames = null;
       canvas.removeEventListener("pointerdown", onPointerDown);
       canvas.removeEventListener("pointermove", onPointerMove);
       canvas.removeEventListener("pointerup", onPointerUp);

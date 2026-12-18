@@ -44,6 +44,8 @@ export class SpriteStack {
   constructor(scene, x, y, textureKey, slices, opts = {}) {
     this.scene = scene;
     this.textureKey = textureKey;
+    /** Name of the playing clip (`null` for all frames or before `setFrames`). */
+    this.clip = null;
     this.slices = Math.max(1, Math.floor(slices));
     this._x = x;
     this._y = y;
@@ -240,8 +242,90 @@ export class SpriteStack {
     return this;
   }
 
-  /** Advance `autoSpin` and `explode()` spring physics. Pass elapsed seconds (e.g. `delta / 1000`). */
+  /**
+   * Animate across several slice strips, e.g. the `frames.files[].slices` of a `ply2d convert --frames`
+   * manifest, each loaded as a spritesheet with the same frame size. `durations` (ms, per frame or one
+   * value) and `clips` (`{ name, from, to, direction?, repeat? }`) come straight from the manifest.
+   */
+  setFrames(textureKeys, { durations = 100, clips = [], clip = null, autoplay = true } = {}) {
+    if (!textureKeys || textureKeys.length === 0) throw new RangeError("setFrames needs at least one texture key");
+    this._frameKeys = textureKeys.slice();
+    const n = this._frameKeys.length;
+    this._frameDur = this._frameKeys.map((_, i) => {
+      const d = Array.isArray(durations) ? durations[i] : durations;
+      return Number.isFinite(d) && d > 0 ? d : 100;
+    });
+    this._clips = clips.map((c) => ({ ...c, from: clamp(Math.floor(c.from), 0, n - 1), to: clamp(Math.floor(c.to), 0, n - 1) }));
+    this._animPlaying = autoplay;
+    this.play(clip, { autoplay });
+    return this;
+  }
+
+  /** Play a clip by name (or all frames with `null`). */
+  play(name = null, { autoplay = true } = {}) {
+    if (!this._frameKeys) return this;
+    const n = this._frameKeys.length;
+    let from = 0, to = n - 1, dir = "forward", repeat = 0;
+    if (name !== null) {
+      const c = this._clips.find((k) => k.name === name);
+      if (!c) throw new RangeError(`Unknown clip "${name}"`);
+      ({ from, to } = c);
+      dir = c.direction ?? "forward";
+      repeat = c.repeat ?? 0;
+    }
+    const fwd = [];
+    for (let i = Math.min(from, to); i <= Math.max(from, to); i++) fwd.push(i);
+    const rev = [...fwd].reverse();
+    this._seq = dir === "reverse" ? rev
+      : dir === "pingpong" ? (fwd.length > 1 ? [...fwd, ...rev.slice(1, -1)] : fwd)
+      : dir === "pingpong_reverse" ? (rev.length > 1 ? [...rev, ...fwd.slice(1, -1)] : rev)
+      : fwd;
+    this._seqPos = 0;
+    this._loops = 0;
+    this._repeat = repeat;
+    // Finite ping-pong clips come to rest on their first frame, like createFlipbook.
+    this._restFirst = dir === "pingpong" || dir === "pingpong_reverse";
+    this._frameAcc = 0;
+    this.clip = name;
+    this._animPlaying = autoplay;
+    this._showFrame(this._seq[0]);
+    return this;
+  }
+
+  pause() { this._animPlaying = false; return this; }
+  resume() { if (this._frameKeys) this._animPlaying = true; return this; }
+
+  /** Index of the frame currently shown (0 when no frames are set). */
+  get frame() { return this._frameKeys ? this._seq[this._seqPos] : 0; }
+
+  _showFrame(f) {
+    const key = this._frameKeys[f];
+    if (key === this.textureKey) return;
+    this.textureKey = key;
+    for (let z = 0; z < this.layers.length; z++) this.layers[z].setTexture(key, z);
+    for (let z = 0; z < this.shadowLayers.length; z++) this.shadowLayers[z].setTexture(key, z);
+  }
+
+  _advanceFrames(dtMs) {
+    if (!this._frameKeys || !this._animPlaying) return;
+    this._frameAcc += dtMs;
+    let guard = 0;
+    while (this._frameAcc >= this._frameDur[this._seq[this._seqPos]] && guard++ < 1000) {
+      this._frameAcc -= this._frameDur[this._seq[this._seqPos]];
+      if (this._seqPos + 1 < this._seq.length) this._seqPos++;
+      else {
+        this._loops++;
+        if (this._repeat > 0 && this._loops >= this._repeat) { this._animPlaying = false; this._frameAcc = 0; this._seqPos = this._restFirst ? 0 : this._seqPos; break; }
+        this._seqPos = 0;
+      }
+    }
+    this._showFrame(this._seq[this._seqPos]);
+  }
+
+  /** Advance `autoSpin`, `explode()` spring physics and frames. Pass elapsed seconds (e.g. `delta / 1000`). */
   update(dtSec) {
+    // Frame timing uses the real elapsed time (not the physics clamp), so animations keep their speed.
+    if (dtSec > 0) this._advanceFrames(Math.min(dtSec, 1) * 1000);
     const dt = clamp(dtSec, 0, 0.05);
     if (dt <= 0) return;
     if (Math.abs(this.autoSpin) > 1e-4) {

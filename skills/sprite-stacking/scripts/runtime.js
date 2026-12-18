@@ -557,27 +557,36 @@ function decodeAtlasPart(atlasImages, rigMeta, partMeta) {
 }
 
 // src/raster.ts
-function buildCelLut(vol, amb, emiBoost) {
+var DEFAULT_SHADING = Object.freeze({
+  thresholds: Object.freeze([0.52, 0.12, -0.34]),
+  bands: Object.freeze([0.73, 0.87, 1.01, 1.14]),
+  name: "classic"
+});
+function buildCelLut(vol, amb, emiBoost, sh) {
   const { palRgb, palCount } = vol;
   const lut = vol._celLut && vol._celLut.length === palCount * 5 ? vol._celLut : new Uint32Array(palCount * 5);
-  const b0 = 0.73 * amb, b1 = 0.87 * amb, b2 = 1.01 * amb, b3 = 1.14 * amb;
+  const bd = sh.bands, grade = sh.grade;
   for (let p = 0; p < palCount; p++) {
     const r = palRgb[p * 3], g = palRgb[p * 3 + 1], b = palRgb[p * 3 + 2];
     const o = p * 5;
-    lut[o] = (255 << 24 | clamp(Math.round(b * b0), 0, 255) << 16 | clamp(Math.round(g * b0), 0, 255) << 8 | clamp(Math.round(r * b0), 0, 255)) >>> 0;
-    lut[o + 1] = (255 << 24 | clamp(Math.round(b * b1), 0, 255) << 16 | clamp(Math.round(g * b1), 0, 255) << 8 | clamp(Math.round(r * b1), 0, 255)) >>> 0;
-    lut[o + 2] = (255 << 24 | clamp(Math.round(b * b2), 0, 255) << 16 | clamp(Math.round(g * b2), 0, 255) << 8 | clamp(Math.round(r * b2), 0, 255)) >>> 0;
-    lut[o + 3] = (255 << 24 | clamp(Math.round(b * b3), 0, 255) << 16 | clamp(Math.round(g * b3), 0, 255) << 8 | clamp(Math.round(r * b3), 0, 255)) >>> 0;
-    lut[o + 4] = (255 << 24 | Math.min(255, Math.round(b * emiBoost + 8)) << 16 | Math.min(255, Math.round(g * emiBoost + 12)) << 8 | Math.min(255, Math.round(r * emiBoost + 16))) >>> 0;
+    for (let k = 0; k < 4; k++) {
+      const m = bd[k] * amb;
+      lut[o + k] = grade ? grade(r * m, g * m, b * m, k) >>> 0 : (255 << 24 | clamp(Math.round(b * m), 0, 255) << 16 | clamp(Math.round(g * m), 0, 255) << 8 | clamp(Math.round(r * m), 0, 255)) >>> 0;
+    }
+    const er = r * emiBoost + 16, eg = g * emiBoost + 12, eb = b * emiBoost + 8;
+    lut[o + 4] = grade ? grade(er, eg, eb, 4) >>> 0 : (255 << 24 | Math.min(255, Math.round(eb)) << 16 | Math.min(255, Math.round(eg)) << 8 | Math.min(255, Math.round(er))) >>> 0;
   }
   vol._celLut = lut;
   vol._celAmb = amb;
   vol._celEmi = emiBoost;
+  vol._celShading = sh;
   return lut;
 }
 function defaultShadeVoxel(r8, g8, b8, wnx, wny, wnz, matId, isEmi, light) {
+  const sh = light.shading ?? DEFAULT_SHADING;
   if (isEmi) {
     const boost = light.emissiveBoost ?? 1.12;
+    if (sh.grade) return sh.grade(r8 * boost + 16, g8 * boost + 12, b8 * boost + 8, 4) >>> 0;
     return packRgba(
       Math.min(255, Math.round(r8 * boost + 16)),
       Math.min(255, Math.round(g8 * boost + 12)),
@@ -586,28 +595,33 @@ function defaultShadeVoxel(r8, g8, b8, wnx, wny, wnz, matId, isEmi, light) {
   }
   const ndl = clamp(wnx * light.lx + wny * light.ly + wnz * light.lz, -1, 1);
   const amb = light.ambient ?? 1;
-  const cel = (ndl > 0.52 ? 1.14 : ndl > 0.12 ? 1.01 : ndl > -0.34 ? 0.87 : 0.73) * amb;
+  const t = sh.thresholds;
+  const band = ndl > t[0] ? 3 : ndl > t[1] ? 2 : ndl > t[2] ? 1 : 0;
+  const cel = sh.bands[band] * amb;
   const ndh = clamp(wnx * light.hx + wny * light.hy + wnz * light.hz, 0, 1);
   let spec = 0;
   if (matId === MAT_SATIN && ndh > 0.85) spec = 18;
   else if (matId === MAT_CHROME && ndh > 0.8) spec = ndh > 0.9 ? 50 : 22;
   else if (matId === MAT_GLASS && ndh > 0.88) spec = 48;
+  if (sh.grade) return sh.grade(r8 * cel + spec, g8 * cel + spec * 0.98, b8 * cel + spec * 1.02, band) >>> 0;
   return packRgba(
     clamp(Math.round(r8 * cel + spec), 0, 255),
     clamp(Math.round(g8 * cel + spec * 0.98), 0, 255),
     clamp(Math.round(b8 * cel + spec * 1.02), 0, 255)
   );
 }
-function makeLight(keyDir = [-0.52, -0.4, 0.75], squash = 0.68, { ambient = 1, emissiveBoost = 1.12 } = {}) {
+function makeLight(keyDir = [-0.52, -0.4, 0.75], squash = 0.68, { ambient = 1, emissiveBoost = 1.12, shading } = {}) {
   const elev = Math.asin(clamp(squash, 0.2, 1));
   const sinE = Math.sin(elev), cosE = Math.cos(elev);
   const kl = Math.hypot(keyDir[0], keyDir[1], keyDir[2]) || 1;
   const lx = keyDir[0] / kl, ly = keyDir[1] / kl, lz = keyDir[2] / kl;
   const hx0 = lx, hy0 = ly + cosE, hz0 = lz + sinE;
   const hl = Math.hypot(hx0, hy0, hz0) || 1;
-  return { lx, ly, lz, hx: hx0 / hl, hy: hy0 / hl, hz: hz0 / hl, sinE, cosE, ambient, emissiveBoost };
+  const light = { lx, ly, lz, hx: hx0 / hl, hy: hy0 / hl, hz: hz0 / hl, sinE, cosE, ambient, emissiveBoost };
+  if (shading) light.shading = shading;
+  return light;
 }
-function rasterSlicePlane(stage, vol, M, bx, by, bz, partId, originX, originY, squash, lift, light, shadeFn, uCol, vCol, sCol, sLen, sStep, strideU, strideV, strideS, boundsArr, nonEmptyArr, isSpread, spreadZ0, sliceSpread, hasSway, swayX, swayY, swayPow) {
+function rasterSlicePlane(stage, vol, M, bx, by, bz, partId, originX, originY, squash, lift, light, shadeFn, uCol, vCol, sCol, sLen, sStep, strideU, strideV, strideS, boundsArr, nonEmptyArr, isSpread, spreadZ0, sliceSpread, hasSway, swayX, swayY, swayPow, aoArr) {
   const { aw, ah, buf32, zBuf, idBuf, emiBuf } = stage;
   const { voxId, vPal, vNorm, vMeta, palRgb, hasSpec, hasEmi } = vol;
   const { sinE, cosE } = light;
@@ -635,7 +649,10 @@ function rasterSlicePlane(stage, vol, M, bx, by, bz, partId, originX, originY, s
   const isDefaultShade = shadeFn === defaultShadeVoxel;
   const amb = light.ambient ?? 1;
   const emiBoost = light.emissiveBoost ?? 1.12;
-  const celLut = isDefaultShade ? vol._celAmb === amb && vol._celEmi === emiBoost && vol._celLut ? vol._celLut : buildCelLut(vol, amb, emiBoost) : null;
+  const sh = light.shading ?? DEFAULT_SHADING;
+  const celLut = isDefaultShade ? vol._celAmb === amb && vol._celEmi === emiBoost && vol._celShading === sh && vol._celLut ? vol._celLut : buildCelLut(vol, amb, emiBoost, sh) : null;
+  const t0 = sh.thresholds[0], t1 = sh.thresholds[1], t2 = sh.thresholds[2];
+  const graded = sh.grade !== void 0;
   const inv127 = 1 / 127;
   const llx = (M[0] * light.lx + M[3] * light.ly + M[6] * light.lz) * inv127;
   const lly = (M[1] * light.lx + M[4] * light.ly + M[7] * light.lz) * inv127;
@@ -645,13 +662,13 @@ function rasterSlicePlane(stage, vol, M, bx, by, bz, partId, originX, originY, s
   const lhz = (M[2] * light.hx + M[5] * light.hy + M[8] * light.hz) * inv127;
   const flatNdl = M[2] * light.lx + M[5] * light.ly + M[8] * light.lz;
   const flatNdh = M[2] * light.hx + M[5] * light.hy + M[8] * light.hz;
-  const flatBand = flatNdl > 0.52 ? 3 : flatNdl > 0.12 ? 2 : flatNdl > -0.34 ? 1 : 0;
+  const flatBand = flatNdl > t0 ? 3 : flatNdl > t1 ? 2 : flatNdl > t2 ? 1 : 0;
   const padX = 0.5 * (Math.abs(A11) + Math.abs(A12));
   const padY = 0.5 * (Math.abs(A21) + Math.abs(A22));
   let dMinX = aw, dMinY = ah, dMaxX = -1, dMaxY = -1;
   const fastFlatMatte = isDefaultShade && !vNorm && !hasSpec && !hasEmi && celLut !== null;
   const fastMatte = isDefaultShade && !hasSpec && !hasEmi && vNorm !== null && celLut !== null;
-  const b0 = 0.73 * amb, b1 = 0.87 * amb, b2 = 1.01 * amb, b3 = 1.14 * amb;
+  const b0 = sh.bands[0] * amb, b1 = sh.bands[1] * amb, b2 = sh.bands[2] * amb, b3 = sh.bands[3] * amb;
   const mS0 = M[sCol], mS1 = M[3 + sCol], mS2 = M[6 + sCol];
   for (let si = sStart; si !== sEnd; si += sDir) {
     const sf = si * sStep;
@@ -746,7 +763,7 @@ function rasterSlicePlane(stage, vol, M, bx, by, bz, partId, originX, originY, s
       if (xA > xB) continue;
       const row = py * aw;
       const idxEnd = row + xB;
-      if (fastFlatMatte) {
+      if (fastFlatMatte && aoArr === null) {
         for (let idx = row + xA; idx <= idxEnd; idx++, uFp += duDxFp, vFp += dvDxFp, depth += ddDx) {
           if (!(depth > zBuf[idx])) continue;
           const sid = voxId[sBase + (uFp >> 16) * strideU + (vFp >> 16) * strideV];
@@ -756,7 +773,7 @@ function rasterSlicePlane(stage, vol, M, bx, by, bz, partId, originX, originY, s
           idBuf[idx] = fullId;
           emiBuf[idx] = 0;
         }
-      } else if (fastMatte) {
+      } else if (fastMatte && aoArr === null) {
         for (let idx = row + xA; idx <= idxEnd; idx++, uFp += duDxFp, vFp += dvDxFp, depth += ddDx) {
           if (!(depth > zBuf[idx])) continue;
           const sid = voxId[sBase + (uFp >> 16) * strideU + (vFp >> 16) * strideV];
@@ -764,8 +781,25 @@ function rasterSlicePlane(stage, vol, M, bx, by, bz, partId, originX, originY, s
           zBuf[idx] = depth;
           const ni = sid * 3;
           const ndl = vNorm[ni] * llx + vNorm[ni + 1] * lly + vNorm[ni + 2] * llz;
-          const band = ndl > 0.52 ? 3 : ndl > 0.12 ? 2 : ndl > -0.34 ? 1 : 0;
+          const band = ndl > t0 ? 3 : ndl > t1 ? 2 : ndl > t2 ? 1 : 0;
           buf32[idx] = celLut[vPal[sid] * 5 + band];
+          idBuf[idx] = fullId;
+          emiBuf[idx] = 0;
+        }
+      } else if ((fastMatte || fastFlatMatte) && aoArr !== null) {
+        for (let idx = row + xA; idx <= idxEnd; idx++, uFp += duDxFp, vFp += dvDxFp, depth += ddDx) {
+          if (!(depth > zBuf[idx])) continue;
+          const sid = voxId[sBase + (uFp >> 16) * strideU + (vFp >> 16) * strideV];
+          if (!sid) continue;
+          zBuf[idx] = depth;
+          let band = flatBand;
+          if (vNorm !== null) {
+            const ni = sid * 3;
+            const ndl = vNorm[ni] * llx + vNorm[ni + 1] * lly + vNorm[ni + 2] * llz;
+            band = ndl > t0 ? 3 : ndl > t1 ? 2 : ndl > t2 ? 1 : 0;
+          }
+          band -= aoArr[sid];
+          buf32[idx] = celLut[vPal[sid] * 5 + (band < 0 ? 0 : band)];
           idBuf[idx] = fullId;
           emiBuf[idx] = 0;
         }
@@ -789,8 +823,12 @@ function rasterSlicePlane(stage, vol, M, bx, by, bz, partId, originX, originY, s
             const ni = sid * 3;
             const nx = vNorm[ni], ny = vNorm[ni + 1], nz = vNorm[ni + 2];
             const ndl = nx * llx + ny * lly + nz * llz;
-            band = ndl > 0.52 ? 3 : ndl > 0.12 ? 2 : ndl > -0.34 ? 1 : 0;
+            band = ndl > t0 ? 3 : ndl > t1 ? 2 : ndl > t2 ? 1 : 0;
             ndh = nx * lhx + ny * lhy + nz * lhz;
+          }
+          if (aoArr !== null) {
+            band -= aoArr[sid];
+            if (band < 0) band = 0;
           }
           let spec = 0;
           const mv = md & 3;
@@ -804,10 +842,8 @@ function rasterSlicePlane(stage, vol, M, bx, by, bz, partId, originX, originY, s
           } else {
             const cel = band === 3 ? b3 : band === 2 ? b2 : band === 1 ? b1 : b0;
             const po = pIdx * 3;
-            const rr = Math.min(255, Math.max(0, palRgb[po] * cel + spec + 0.5 | 0));
-            const gg = Math.min(255, Math.max(0, palRgb[po + 1] * cel + spec * 0.98 + 0.5 | 0));
-            const bb = Math.min(255, Math.max(0, palRgb[po + 2] * cel + spec * 1.02 + 0.5 | 0));
-            buf32[idx] = (4278190080 | bb << 16 | gg << 8 | rr) >>> 0;
+            const fr = palRgb[po] * cel + spec, fg = palRgb[po + 1] * cel + spec * 0.98, fb = palRgb[po + 2] * cel + spec * 1.02;
+            buf32[idx] = graded ? sh.grade(fr, fg, fb, band) >>> 0 : (4278190080 | Math.min(255, Math.max(0, fb + 0.5 | 0)) << 16 | Math.min(255, Math.max(0, fg + 0.5 | 0)) << 8 | Math.min(255, Math.max(0, fr + 0.5 | 0))) >>> 0;
           }
           emiBuf[idx] = 0;
         }
@@ -853,7 +889,8 @@ function drawVolumeInverse(stage, vol, inst, ctx) {
     swayY = 0,
     swayPow = 1.85
   } = inst;
-  const { originX, originY, squash = 0.68, lift = 1, light, shadeFn = defaultShadeVoxel, planeHysteresis = 0 } = ctx;
+  const { originX, originY, squash = 0.68, lift = 1, light, shadeFn = defaultShadeVoxel, planeHysteresis = 0, ao = true } = ctx;
+  const aoArr = ao && vol.vAO ? vol.vAO : null;
   const isSpread = sliceSpread > 1.05;
   const hasSway = Math.abs(swayX) > 0.02 || Math.abs(swayY) > 0.02;
   const detXY = M[0] * (M[4] * squash - M[7] * lift) - M[1] * (M[3] * squash - M[6] * lift);
@@ -893,7 +930,8 @@ function drawVolumeInverse(stage, vol, inst, ctx) {
       hasSway,
       swayX,
       swayY,
-      swayPow
+      swayPow,
+      aoArr
     );
   } else if (aXZ >= aYZ && aXZ >= 0.16) {
     const yStep = Math.abs(M[1]) > 0.3 || Math.abs(M[4] * squash - M[7] * lift) > 0.94 ? 0.5 : 1;
@@ -927,7 +965,8 @@ function drawVolumeInverse(stage, vol, inst, ctx) {
       false,
       0,
       0,
-      1.85
+      1.85,
+      aoArr
     );
   } else if (aYZ >= 0.16) {
     const xStep = Math.abs(M[0]) > 0.3 || Math.abs(M[3] * squash - M[6] * lift) > 0.94 ? 0.5 : 1;
@@ -961,10 +1000,21 @@ function drawVolumeInverse(stage, vol, inst, ctx) {
       false,
       0,
       0,
-      1.85
+      1.85,
+      aoArr
     );
   }
 }
+var shTouched = new Int32Array(4096);
+var pushTouched = (idx, n) => {
+  if (n === shTouched.length) {
+    const g = new Int32Array(n * 2);
+    g.set(shTouched);
+    shTouched = g;
+  }
+  shTouched[n] = idx;
+  return n + 1;
+};
 function drawProjectedShadow(stage, instances, {
   originX,
   originY,
@@ -974,11 +1024,34 @@ function drawProjectedShadow(stage, instances, {
   nearCol = packRgba(204, 210, 218),
   farCol = packRgba(228, 232, 238),
   dither = false,
-  stride: strideOverride
+  stride: strideOverride,
+  baked
 }) {
   const { aw, ah, buf32, shBuf } = stage;
   shBuf.fill(0);
   let sMinX = aw, sMinY = ah, sMaxX = -1, sMaxY = -1;
+  let nTouched = 0;
+  if (baked) {
+    for (let bi = 0; bi < baked.length; bi++) {
+      const { x: axr, y: ayr, points } = baked[bi];
+      const ax = Math.round(axr), ay = Math.round(ayr);
+      for (let k = 0; k < points.length; k += 3) {
+        const sxp = ax + points[k], syp = ay + points[k + 1];
+        if (sxp < 0 || sxp >= aw || syp < 0 || syp >= ah) continue;
+        const val = points[k + 2];
+        const idx = syp * aw + sxp;
+        const cur = shBuf[idx];
+        if (val > cur) {
+          if (cur === 0) nTouched = pushTouched(idx, nTouched);
+          shBuf[idx] = val;
+        }
+        if (sxp < sMinX) sMinX = sxp;
+        if (sxp > sMaxX) sMaxX = sxp;
+        if (syp < sMinY) sMinY = syp;
+        if (syp > sMaxY) sMaxY = syp;
+      }
+    }
+  }
   for (let ii = 0; ii < instances.length; ii++) {
     const inst = instances[ii];
     const { vol, M, bx, by, bz, sliceSpread = 1, spreadZ0 = 0, swayX = 0, swayY = 0, swayPow = 1.85 } = inst;
@@ -1003,7 +1076,11 @@ function drawProjectedShadow(stage, instances, {
       if (sxp >= 0 && sxp < aw && syp >= 0 && syp < ah) {
         const val = wz < 9 ? 2 : 1;
         const idx = syp * aw + sxp;
-        if (val > shBuf[idx]) shBuf[idx] = val;
+        const cur = shBuf[idx];
+        if (val > cur) {
+          if (cur === 0) nTouched = pushTouched(idx, nTouched);
+          shBuf[idx] = val;
+        }
         if (sxp < sMinX) sMinX = sxp;
         if (sxp > sMaxX) sMaxX = sxp;
         if (syp < sMinY) sMinY = syp;
@@ -1012,14 +1089,14 @@ function drawProjectedShadow(stage, instances, {
     }
   }
   if (sMaxX < sMinX) return;
-  for (let py = sMinY; py <= sMaxY; py++) {
-    const row = py * aw, bRow = (py & 3) << 2;
-    for (let px = sMinX; px <= sMaxX; px++) {
-      const v = shBuf[row + px];
-      if (!v) continue;
-      if (dither && BAYER4[bRow | px & 3] >= (v === 2 ? 12 : 8)) continue;
-      buf32[row + px] = v === 2 ? nearCol : farCol;
+  for (let t = 0; t < nTouched; t++) {
+    const idx = shTouched[t];
+    const v = shBuf[idx];
+    if (dither) {
+      const py = idx / aw | 0, px = idx - py * aw;
+      if (BAYER4[(py & 3) << 2 | px & 3] >= (v === 2 ? 12 : 8)) continue;
     }
+    buf32[idx] = v === 2 ? nearCol : farCol;
   }
   if (stage.markDirty) stage.markDirty(sMinX, sMinY, sMaxX, sMaxY);
 }
@@ -1066,7 +1143,7 @@ function applyOutlines(stage, {
 
 // src/cache.ts
 function bakeSpanSprite(stage, anchorX, anchorY, baseDepth = 0) {
-  const { aw, ah, buf32, zBuf, idBuf } = stage;
+  const { aw, ah, buf32, zBuf, idBuf, emiBuf } = stage;
   const ax = Math.round(anchorX), ay = Math.round(anchorY);
   const full = !!stage._dirtyAll || stage.dirtyX0 === void 0;
   const x0 = full ? 0 : Math.max(0, stage.dirtyX0);
@@ -1076,6 +1153,8 @@ function bakeSpanSprite(stage, anchorX, anchorY, baseDepth = 0) {
   const runsL = [];
   const pxL = [];
   const dzL = [];
+  const flL = [];
+  let anyEmi = false;
   let minDx = 1e9, minDy = 1e9, maxDx = -1e9, maxDy = -1e9;
   for (let y = y0; y <= y1; y++) {
     const row = y * aw;
@@ -1087,6 +1166,9 @@ function bakeSpanSprite(stage, anchorX, anchorY, baseDepth = 0) {
       while (x <= x1 && buf32[row + x] >>> 24 !== 0) {
         const i = row + x;
         pxL.push(buf32[i]);
+        const e = emiBuf[i] !== 0;
+        if (e) anyEmi = true;
+        flL.push((idBuf[i] !== 0 ? 1 : 0) | (e ? 2 : 0));
         let z = zBuf[i];
         if (idBuf[i] === 0 && z < -1e8) {
           let nz = -Infinity;
@@ -1117,6 +1199,8 @@ function bakeSpanSprite(stage, anchorX, anchorY, baseDepth = 0) {
     runs: wide ? new Int32Array(runsL) : new Int16Array(runsL),
     px: new Uint32Array(pxL),
     dz: new Float32Array(dzL),
+    flags: new Uint8Array(flL),
+    hasEmissive: anyEmi,
     minDx: rMinDx,
     minDy: rMinDy,
     maxDx: rMaxDx,
@@ -1132,14 +1216,21 @@ function createTurntableCache(renderFn, { steps = 72, size = 128, anchorX = size
   const slots = new Array(steps).fill(null);
   const invStep = steps / tau;
   let misses = 0, hits = 0;
+  const slotOf = (angleRad) => {
+    let bi = Math.round(angleRad % tau * invStep) % steps;
+    if (bi < 0) bi += steps;
+    return bi;
+  };
   return {
     steps,
+    quantize(angleRad) {
+      return slotOf(angleRad) * tau / steps;
+    },
     get(angleRad) {
       if (!Number.isFinite(angleRad)) {
         throw new RangeError(`createTurntableCache.get angleRad must be finite, got ${angleRad}`);
       }
-      let bi = Math.round(angleRad % tau * invStep) % steps;
-      if (bi < 0) bi += steps;
+      const bi = slotOf(angleRad);
       let sp = slots[bi];
       if (sp) {
         hits++;
@@ -1165,67 +1256,106 @@ function createTurntableCache(renderFn, { steps = 72, size = 128, anchorX = size
     }
   };
 }
-function blitCachedSprite(stage, sp, x, y, baseDepth = 0, { ignoreZ = false } = {}) {
+function blitCachedSprite(stage, sp, x, y, baseDepth = 0, { ignoreZ = false, id = 0, writeMeta = false } = {}) {
   const { aw, ah, buf32, zBuf, idBuf, emiBuf } = stage;
   const cx = Math.round(x), cy = Math.round(y);
   const bx0 = cx + sp.minDx, by0 = cy + sp.minDy, bx1 = cx + sp.maxDx, by1 = cy + sp.maxDy;
   if (sp.runCount === 0 || !(bx1 >= 0 && by1 >= 0 && bx0 < aw && by0 < ah)) return;
   const { runCount, runs, px, dz } = sp;
+  const flags = sp.flags;
+  const meta = flags !== void 0 && (id !== 0 || writeMeta || sp.hasEmissive === true);
   const inside = bx0 >= 0 && by0 >= 0 && bx1 < aw && by1 < ah;
   let off = 0;
-  if (inside && ignoreZ) {
-    for (let r = 0; r < runCount; r++) {
-      const ro = r * 3;
-      const dst = (cy + runs[ro]) * aw + cx + runs[ro + 1];
-      const len = runs[ro + 2];
-      for (let k = 0; k < len; k++) buf32[dst + k] = px[off + k];
-      off += len;
-    }
-  } else if (inside) {
-    for (let r = 0; r < runCount; r++) {
-      const ro = r * 3;
-      const dst = (cy + runs[ro]) * aw + cx + runs[ro + 1];
-      const len = runs[ro + 2];
-      for (let k = 0; k < len; k++) {
-        const d = baseDepth + dz[off + k];
-        const di = dst + k;
-        if (d > zBuf[di]) {
-          zBuf[di] = d;
-          buf32[di] = px[off + k];
-          idBuf[di] = 0;
-          emiBuf[di] = 0;
-        }
+  if (!meta) {
+    if (inside && ignoreZ) {
+      for (let r = 0; r < runCount; r++) {
+        const ro = r * 3;
+        const dst = (cy + runs[ro]) * aw + cx + runs[ro + 1];
+        const len = runs[ro + 2];
+        for (let k = 0; k < len; k++) buf32[dst + k] = px[off + k];
+        off += len;
       }
-      off += len;
-    }
-  } else {
-    for (let r = 0; r < runCount; r++) {
-      const ro = r * 3;
-      const py = cy + runs[ro], len = runs[ro + 2];
-      if (py >= 0 && py < ah) {
-        const xs = cx + runs[ro + 1];
-        const k0 = xs < 0 ? -xs : 0;
-        const k1 = xs + len > aw ? aw - xs : len;
-        const row = py * aw + xs;
-        if (ignoreZ) {
-          for (let k = k0; k < k1; k++) buf32[row + k] = px[off + k];
-        } else {
-          for (let k = k0; k < k1; k++) {
-            const d = baseDepth + dz[off + k];
-            const di = row + k;
-            if (d > zBuf[di]) {
-              zBuf[di] = d;
-              buf32[di] = px[off + k];
-              idBuf[di] = 0;
-              emiBuf[di] = 0;
+    } else if (inside) {
+      for (let r = 0; r < runCount; r++) {
+        const ro = r * 3;
+        const dst = (cy + runs[ro]) * aw + cx + runs[ro + 1];
+        const len = runs[ro + 2];
+        for (let k = 0; k < len; k++) {
+          const d = baseDepth + dz[off + k];
+          const di = dst + k;
+          if (d > zBuf[di]) {
+            zBuf[di] = d;
+            buf32[di] = px[off + k];
+            idBuf[di] = 0;
+            emiBuf[di] = 0;
+          }
+        }
+        off += len;
+      }
+    } else {
+      for (let r = 0; r < runCount; r++) {
+        const ro = r * 3;
+        const py = cy + runs[ro], len = runs[ro + 2];
+        if (py >= 0 && py < ah) {
+          const xs = cx + runs[ro + 1];
+          const k0 = xs < 0 ? -xs : 0;
+          const k1 = xs + len > aw ? aw - xs : len;
+          const row = py * aw + xs;
+          if (ignoreZ) {
+            for (let k = k0; k < k1; k++) buf32[row + k] = px[off + k];
+          } else {
+            for (let k = k0; k < k1; k++) {
+              const d = baseDepth + dz[off + k];
+              const di = row + k;
+              if (d > zBuf[di]) {
+                zBuf[di] = d;
+                buf32[di] = px[off + k];
+                idBuf[di] = 0;
+                emiBuf[di] = 0;
+              }
             }
           }
         }
+        off += len;
       }
-      off += len;
     }
+    if (!ignoreZ && stage.markDirty) stage.markDirty(bx0, by0, bx1, by1);
+    return;
   }
-  if (!ignoreZ && stage.markDirty) stage.markDirty(bx0, by0, bx1, by1);
+  for (let r = 0; r < runCount; r++) {
+    const ro = r * 3;
+    const py = cy + runs[ro], len = runs[ro + 2];
+    if (!inside && (py < 0 || py >= ah)) {
+      off += len;
+      continue;
+    }
+    const xs = cx + runs[ro + 1];
+    const k0 = inside || xs >= 0 ? 0 : -xs;
+    const k1 = inside || xs + len <= aw ? len : aw - xs;
+    const row = py * aw + xs;
+    if (ignoreZ) {
+      for (let k = k0; k < k1; k++) {
+        const di = row + k, f = flags[off + k];
+        buf32[di] = px[off + k];
+        idBuf[di] = f & 1 ? id : 0;
+        emiBuf[di] = f >> 1 & 1;
+      }
+    } else {
+      for (let k = k0; k < k1; k++) {
+        const d = baseDepth + dz[off + k];
+        const di = row + k;
+        if (d > zBuf[di]) {
+          const f = flags[off + k];
+          zBuf[di] = d;
+          buf32[di] = px[off + k];
+          idBuf[di] = f & 1 ? id : 0;
+          emiBuf[di] = f >> 1 & 1;
+        }
+      }
+    }
+    off += len;
+  }
+  if (stage.markDirty) stage.markDirty(bx0, by0, bx1, by1);
 }
 
 // src/rig.ts

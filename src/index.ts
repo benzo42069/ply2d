@@ -31,10 +31,12 @@ export {
   bevelOccupancy,
   encodeStrip,
   type VolumeBuilder,
+  type VoxelRegion,
   type VoxelSample,
 } from "./volume.js";
 export {
   makeLight,
+  DEFAULT_SHADING,
   defaultShadeVoxel,
   drawVolumeInverse,
   drawProjectedShadow,
@@ -43,6 +45,9 @@ export {
 } from "./raster.js";
 export {
   createSpriteStack,
+  renderStackFrame,
+  type StackFrameState,
+  type StackFrameReport,
   type SpriteStackOptions,
   type SpriteStackController,
   type SpriteStackPose,

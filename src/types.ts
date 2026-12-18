@@ -39,12 +39,50 @@ export interface SurfaceVoxels {
   vi: Int32Array;
 }
 
+/**
+ * Cel-shading model. The core renderer uses `thresholds` and `bands`; `grade` (built by
+ * `createShading` in `ply2d/shading`) recolours each palette entry per band when present.
+ */
+export interface ShadingModel {
+  /** N·L cut-offs between bands, brightest boundary first (default `[0.52, 0.12, -0.34]`). */
+  readonly thresholds: readonly [number, number, number];
+  /** Brightness multipliers for bands 0 (darkest) to 3 (brightest) (default `[0.73, 0.87, 1.01, 1.14]`). */
+  readonly bands: readonly [number, number, number, number];
+  /**
+   * Optional colour grading: receives the brightness-scaled colour (floats) and the band
+   * (0..3 lit, 4 emissive) and returns a packed opaque RGBA. Results are cached per palette entry.
+   */
+  readonly grade?: (r: number, g: number, b: number, band: number) => number;
+  /** Optional label (presets set it). */
+  readonly name?: string;
+}
+
+/**
+ * Anything that supplies the volume to draw and can advance over time, e.g. a flipbook from
+ * `ply2d/anim`. Accepted by `createSpriteStack({ frames })`, React `frames` and scene entities.
+ */
+export interface FrameSource {
+  readonly volume: Volume;
+  readonly playing: boolean;
+  /** Advance by `dt` seconds; return true when `volume` changed. */
+  update(dt: number): boolean;
+  /**
+   * Optional change notification: call `listener` whenever playback starts/stops or the frame changes
+   * outside `update` (play, pause, seek). Lets controllers restart their render loop. Returns unsubscribe.
+   */
+  subscribe?(listener: () => void): () => void;
+}
+
 export interface Volume {
   name: string;
   w: number;
   l: number;
   h: number;
   strideZ: number;
+  /**
+   * Highest voxel id in use (ids are 1..occCount). Equals the number of voxels unless the volume was
+   * edited with `ply2d/edit`, where removed ids can be free; count `voxId` for the exact number.
+   */
   occCount: number;
   palCount: number;
   palRgb: Uint8Array;
@@ -62,9 +100,21 @@ export interface Volume {
   nonEmptyXZ: Uint8Array;
   boundsYZ: Int16Array;
   nonEmptyYZ: Uint8Array;
+  /**
+   * Optional baked ambient occlusion per occupied voxel (indexed like `vPal`): how many shading
+   * bands to darken (0..3). Created by `computeAO` from `ply2d/shading`.
+   */
+  vAO?: Uint8Array | null;
+  /** Increments on every committed edit (`ply2d/edit`), so caches keyed by volume can invalidate. */
+  version?: number;
+  /** Voxel ids freed by `ply2d/edit` removals, reused by later edits (any editor instance). */
+  _freeIds?: number[];
+  /** AO options of the last `computeAO`, reused for partial AO updates after edits. */
+  _aoOpts?: { radius: 1 | 2; maxLevel: 1 | 2 | 3; strength: number; ground: boolean };
   _celLut: Uint32Array | null;
   _celAmb: number;
   _celEmi: number;
+  _celShading?: ShadingModel | null;
   _lazyOcc: Uint8Array | null;
   _lazyRgb: Uint8Array | null;
   _lazyNorm: Float32Array | null;
@@ -131,6 +181,8 @@ export interface Light {
   cosE: number;
   ambient: number;
   emissiveBoost: number;
+  /** Cel-shading model (default: the classic 0.1.x look). */
+  shading?: ShadingModel;
 }
 
 export type ShadeVoxelFn = (
@@ -171,6 +223,11 @@ export interface DrawContext {
   shadeFn?: ShadeVoxelFn;
   /** Minimum |detXY| threshold to keep using XY slices instead of switching planes mid-bank (0 disables preference). */
   planeHysteresis?: number;
+  /**
+   * Apply the volume's baked ambient occlusion (`vol.vAO`) when present (default `true`). AO is applied
+   * by the built-in shading only; a custom `shadeFn` (even one wrapping `defaultShadeVoxel`) gets none.
+   */
+  ao?: boolean;
 }
 
 export interface ShadowOptions {
@@ -184,6 +241,11 @@ export interface ShadowOptions {
   dither?: boolean;
   /** Override surface voxel sampling stride (use 1 to preserve thin 1-voxel wings). */
   stride?: number;
+  /**
+   * Pre-projected shadows from `bakeShadowPoints`, splatted at integer stage anchors `(x, y)`.
+   * Merged with `instances` (overlaps keep the nearer shade) before the colour pass.
+   */
+  baked?: ReadonlyArray<{ x: number; y: number; points: Int16Array }>;
 }
 
 export interface OutlineOptions {
@@ -199,6 +261,14 @@ export interface SpanSprite {
   runs: Int16Array | Int32Array;
   px: Uint32Array;
   dz: Float32Array;
+  /**
+   * Per-pixel flags parallel to `px`: bit 0 = solid voxel pixel (not outline ink),
+   * bit 1 = emissive. Absent on sprites baked by older versions. "Solid" means the source stage had a
+   * non-zero `idBuf` there, so a renderFn that draws with `partId: 0` produces sprites that are never pickable.
+   */
+  flags?: Uint8Array;
+  /** True when any baked pixel is emissive. */
+  hasEmissive?: boolean;
   minDx: number;
   minDy: number;
   maxDx: number;
@@ -214,8 +284,29 @@ export interface TurntableCacheOptions {
   outlineOpts?: OutlineOptions;
 }
 
+export interface BlitCachedOptions {
+  /** Skip depth reads/writes (instances already Y-sorted). Default `false`. */
+  ignoreZ?: boolean;
+  /**
+   * Raw ID (`partId << 7`) written into `idBuf` for solid sprite pixels so they are pickable
+   * (and visible to any id-based pass you run afterwards, e.g. in `onAfterOutlines`). Default `0`
+   * (legacy behavior: cached pixels read as background).
+   */
+  id?: number;
+  /**
+   * Always write `idBuf`/`emiBuf` for every written pixel (clearing stale flags under the sprite),
+   * even when the sprite has no emissive pixels and `id` is 0. Default `false`.
+   */
+  writeMeta?: boolean;
+}
+
 export interface TurntableCache {
   steps: number;
+  /**
+   * Yaw (radians, in `[0, 2π)`) actually rendered for `angleRad` after quantization to `steps`.
+   * Optional for custom implementations; scenes use it to align cached-entity shadows with the sprite.
+   */
+  quantize?(angleRad: number): number;
   get(angleRad: number): SpanSprite;
   clear(): void;
   stats(): { hits: number; misses: number; steps: number };
@@ -433,6 +524,17 @@ export interface SpriteStackManifest {
     materials?: string;
     emissive?: string;
     sheet?: string;
+  };
+  /**
+   * Optional animation (added in 0.2; readers that ignore it still get frame 0 from `files`).
+   * Every frame has the same `size`.
+   */
+  frames?: {
+    files: Array<{ slices: string; normals?: string; materials?: string; emissive?: string }>;
+    /** Per-frame durations in ms. */
+    durations?: number[];
+    /** Named clips (inclusive frame ranges). */
+    clips?: Array<{ name: string; from: number; to: number; direction?: "forward" | "reverse" | "pingpong" | "pingpong_reverse"; repeat?: number }>;
   };
 }
 

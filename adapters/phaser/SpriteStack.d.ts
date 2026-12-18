@@ -4,6 +4,8 @@ export interface PhaserImageLike {
   setTintFill(topLeft?: number): this;
   clearTint(): this;
   setAlpha(topLeft?: number): this;
+  /** Used by `setFrames` to swap slice strips (Phaser's `Image#setTexture`). */
+  setTexture(key: string, frame?: string | number): this;
 }
 
 export interface PhaserContainerLike {
@@ -63,6 +65,7 @@ export interface SpriteStackOptions {
  */
 export declare class SpriteStack {
   readonly scene: PhaserSceneLike;
+  /** Texture currently shown (changes as frames play). */
   readonly textureKey: string;
   readonly slices: number;
   readonly container: PhaserContainerLike;
@@ -100,7 +103,30 @@ export declare class SpriteStack {
   explode(strength?: number): this;
   /** Restore initial yaw and settle any active explode burst. */
   resetPose(): this;
-  /** Advance `autoSpin` and `explode()` spring physics. Pass elapsed seconds (e.g. `delta / 1000`). */
+  /** Name of the clip playing (`null` = all frames). */
+  readonly clip: string | null;
+  /** Index of the frame currently shown (0 when no frames are set). */
+  readonly frame: number;
+  /**
+   * Animate across several slice strips (e.g. a `ply2d convert --frames` manifest's `frames.files`,
+   * each loaded as a spritesheet with the same frame size). Durations in ms; clips as in the manifest.
+   */
+  setFrames(textureKeys: string[], opts?: { durations?: number | number[]; clips?: SpriteStackClip[]; clip?: string | null; autoplay?: boolean }): this;
+  /** Play a clip by name, or all frames with `null`. */
+  play(name?: string | null, opts?: { autoplay?: boolean }): this;
+  pause(): this;
+  resume(): this;
+  /** Advance `autoSpin`, `explode()` spring physics and frames. Pass elapsed seconds (e.g. `delta / 1000`). */
   update(dtSec: number): void;
   destroy(): void;
+}
+
+/** A named frame range from a ply2d manifest (`frames.clips`). */
+export interface SpriteStackClip {
+  name: string;
+  from: number;
+  to: number;
+  direction?: "forward" | "reverse" | "pingpong" | "pingpong_reverse";
+  /** 0 or omitted = loop forever. */
+  repeat?: number;
 }

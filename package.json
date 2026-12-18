@@ -1,17 +1,17 @@
 {
   "name": "ply2d",
-  "version": "0.1.1",
-  "description": "Zero-WebGL 2.5D pixel-art engine (6.9 KiB gzip), model importers, and React components for games and the web.",
+  "version": "0.2.0",
+  "description": "Zero-WebGL 2.5D pixel-art engine (10 KiB gzip), model importers, and React components for games and the web.",
   "type": "module",
   "license": "MIT",
   "author": "Daniel White",
   "homepage": "https://sprite-stacking.dev",
   "bugs": {
-    "url": "https://github.com/danielwh2/ply2d/issues"
+    "url": "https://github.com/benzo42069/ply2d/issues"
   },
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/danielwh2/ply2d.git"
+    "url": "git+https://github.com/benzo42069/ply2d.git"
   },
   "publishConfig": {
     "access": "public"
@@ -47,6 +47,7 @@
     "style.css",
     "style.css.d.ts",
     "README.md",
+    "CHANGELOG.md",
     "LICENSE"
   ],
   "types": "./dist/index.d.ts",
@@ -70,6 +71,30 @@
     "./scene": {
       "types": "./dist/scene.d.ts",
       "import": "./dist/scene.js"
+    },
+    "./shading": {
+      "types": "./dist/shading.d.ts",
+      "import": "./dist/shading.js"
+    },
+    "./post": {
+      "types": "./dist/post.d.ts",
+      "import": "./dist/post.js"
+    },
+    "./anim": {
+      "types": "./dist/anim.d.ts",
+      "import": "./dist/anim.js"
+    },
+    "./edit": {
+      "types": "./dist/edit.d.ts",
+      "import": "./dist/edit.js"
+    },
+    "./worker": {
+      "types": "./dist/worker.d.ts",
+      "import": "./dist/worker.js"
+    },
+    "./worker-runtime": {
+      "types": "./dist/worker-runtime.d.ts",
+      "import": "./dist/worker-runtime.js"
     },
     "./importers": {
       "types": "./dist/importers/index.d.ts",
@@ -125,12 +150,19 @@
   },
   "scripts": {
     "dev": "vite docs",
+    "build:playground": "vite build docs --outDir ../playground-dist --emptyOutDir --base ./",
     "build": "rm -rf dist && tsc -p tsconfig.json && node scripts/postbuild.mjs",
     "check": "tsc -p tsconfig.json --noEmit",
+    "pretest": "npm run build",
     "test": "vitest run && node tests/check_runtime.mjs",
     "test:py": "python3 tests/check.py",
+    "test:golden:update": "UPDATE_GOLDEN=1 vitest run tests/golden.test.ts",
+    "size": "node scripts/size-budget.mjs",
+    "bench": "node scripts/bench.mjs",
+    "gate": "npm run check && npm test && npm run test:py && npm run size",
     "pack:check": "npm pack --dry-run",
-    "prepublishOnly": "npm run check && npm run build && npm test"
+    "prepublishOnly": "npm run check && npm test && npm run size",
+    "test:e2e": "npm run build && npm run build:playground && node scripts/e2e.mjs"
   },
   "devDependencies": {
     "@types/node": "^22.15.0",
@@ -138,10 +170,18 @@
     "@types/react-dom": "^19.1.0",
     "esbuild": "^0.27.0",
     "happy-dom": "^20.10.2",
+    "puppeteer-core": "^26.3.0",
     "react": "^19.1.0",
     "react-dom": "^19.1.0",
     "typescript": "^5.8.3",
     "vite": "^8.4.2",
     "vitest": "^4.1.8"
+  },
+  "devEngines": {
+    "runtime": {
+      "name": "node",
+      "version": ">=20.19",
+      "onFail": "warn"
+    }
   }
 }

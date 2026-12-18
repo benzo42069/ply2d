@@ -72,6 +72,93 @@ function detectFormat(bytes: Uint8Array, hintUrl?: string, explicit?: VolumeForm
   throw new Error(`Unable to detect volume format${hintUrl ? ` for ${hintUrl}` : ""}; pass opts.format explicitly`);
 }
 
+function manifestResolver(hintUrl: string | undefined): (p: string) => string {
+  const hasOrigin = !!hintUrl && /^[a-zA-Z][a-zA-Z\d+\-.]*:/.test(hintUrl);
+  const base = hintUrl ? new URL(hintUrl, "http://ply2d.invalid/") : null;
+  return (p: string) => {
+    if (!base) return p;
+    const resolved = new URL(p, base).toString();
+    return hasOrigin ? resolved : resolved.replace(/^http:\/\/ply2d\.invalid/, "");
+  };
+}
+
+async function decodeManifestFrame(
+  manifest: SpriteStackManifest,
+  files: { slices: string; normals?: string; materials?: string; emissive?: string },
+  name: string,
+  rel: (p: string) => string,
+  signal?: AbortSignal,
+): Promise<Volume> {
+  const sImg = await resolveImage(rel(files.slices), signal);
+  const [nImg, mImg, eImg] = await Promise.all([
+    files.normals ? resolveImage(rel(files.normals), signal) : Promise.resolve(null),
+    files.materials ? resolveImage(rel(files.materials), signal) : Promise.resolve(null),
+    files.emissive ? resolveImage(rel(files.emissive), signal) : Promise.resolve(null),
+  ]);
+  const [w, l, h] = manifest.size;
+  return decodeStripVolume(sImg, { name, w, l, h, pivot: manifest.pivot, offset: manifest.offset }, {
+    normals: nImg, materials: mImg, emissive: eImg,
+  });
+}
+
+/** Frames, durations and clips loaded by `loadFrames`, ready for `createFlipbook` from `ply2d/anim`. */
+export interface LoadedFrames {
+  frames: Volume[];
+  /** Per-frame durations in ms (100 each when the source has none). */
+  durations: number[];
+  clips: Array<{ name: string; from: number; to: number; direction?: "forward" | "reverse" | "pingpong" | "pingpong_reverse"; repeat?: number }>;
+}
+
+/**
+ * Load every animation frame from an Aseprite file (frames, durations, tags as clips), an animated
+ * MagicaVoxel `.vox`, or a `ply2d-stack/1` manifest with `frames`. Any other source loads as a single
+ * frame via `loadVolume`.
+ *
+ * @example
+ * const { frames, durations, clips } = await loadFrames("/sprites/hero.aseprite");
+ * const hero = createFlipbook({ frames, durations, clips, clip: "idle" });
+ */
+export async function loadFrames(source: VolumeSource, opts: LoadVolumeOptions = {}): Promise<LoadedFrames> {
+  const single = async (): Promise<LoadedFrames> => ({ frames: [await loadVolume(source, opts)], durations: [100], clips: [] });
+  if (isVolume(source) || isRgbaImage(source)) return single();
+  const hintUrl = typeof source === "string" || source instanceof URL ? String(source) : undefined;
+  let bytes: Uint8Array;
+  if (source instanceof Uint8Array) bytes = source;
+  else if (source instanceof ArrayBuffer) bytes = new Uint8Array(source);
+  else if (typeof Blob !== "undefined" && source instanceof Blob) bytes = new Uint8Array(await source.arrayBuffer());
+  else bytes = await fetchBytes(source as string | URL, opts.signal);
+  const fmt = detectFormat(bytes, hintUrl, opts.format);
+  if (fmt === "aseprite") {
+    const { parseAsepriteFrames } = await import("./aseprite.js");
+    const a = await parseAsepriteFrames(bytes, opts);
+    return { frames: a.frames, durations: a.durations, clips: a.tags.map((t) => ({ name: t.name, from: t.from, to: t.to, direction: t.direction, repeat: t.repeat })) };
+  }
+  if (fmt === "vox") {
+    const { parseVoxFrames } = await import("./vox.js");
+    const { frames } = parseVoxFrames(bytes, opts);
+    return { frames, durations: frames.map(() => 100), clips: [] };
+  }
+  if (fmt === "manifest") {
+    const manifest = JSON.parse(new TextDecoder().decode(bytes)) as SpriteStackManifest;
+    if (manifest.frames?.files?.length) {
+      const rel = manifestResolver(hintUrl);
+      // Entries naming the same files (held or repeated frames) decode once and share a Volume.
+      const seen = new Map<string, Promise<Volume>>();
+      const frames = await Promise.all(manifest.frames.files.map((f, i) => {
+        const key = JSON.stringify(f);
+        let p = seen.get(key);
+        if (!p) { p = decodeManifestFrame(manifest, f, `${manifest.name}#${i}`, rel, opts.signal); seen.set(key, p); }
+        return p;
+      }));
+      const durations = frames.map((_, i) => manifest.frames!.durations?.[i] ?? 100);
+      return { frames, durations, clips: manifest.frames.clips ?? [] };
+    }
+    if (!manifest.files?.slices) throw new Error("Manifest is missing `files.slices`");
+    return { frames: [await decodeManifestFrame(manifest, manifest.files, manifest.name, manifestResolver(hintUrl), opts.signal)], durations: [100], clips: [] };
+  }
+  return { frames: [await loadVolume(bytes, { ...opts, format: fmt })], durations: [100], clips: [] };
+}
+
 /**
  * Load a `Volume` from a URL, binary buffer, `Blob`, `RgbaImage`, or existing `Volume`.
  * Auto-detects MagicaVoxel `.vox`, glTF `.glb`, Wavefront `.obj`, Aseprite `.ase`/`.aseprite`,
@@ -127,23 +214,7 @@ export async function loadVolume(source: VolumeSource, opts: LoadVolumeOptions =
     case "manifest": {
       const manifest = JSON.parse(new TextDecoder().decode(bytes)) as SpriteStackManifest;
       if (!manifest.files?.slices) throw new Error("Manifest is missing `files.slices`");
-      const hasOrigin = !!hintUrl && /^[a-zA-Z][a-zA-Z\d+\-.]*:/.test(hintUrl);
-      const base = hintUrl ? new URL(hintUrl, "http://ply2d.invalid/") : null;
-      const rel = (p: string) => {
-        if (!base) return p;
-        const resolved = new URL(p, base).toString();
-        return hasOrigin ? resolved : resolved.replace(/^http:\/\/ply2d\.invalid/, "");
-      };
-      const sImg = await resolveImage(rel(manifest.files.slices), opts.signal);
-      const [nImg, mImg, eImg] = await Promise.all([
-        manifest.files.normals ? resolveImage(rel(manifest.files.normals), opts.signal) : Promise.resolve(null),
-        manifest.files.materials ? resolveImage(rel(manifest.files.materials), opts.signal) : Promise.resolve(null),
-        manifest.files.emissive ? resolveImage(rel(manifest.files.emissive), opts.signal) : Promise.resolve(null),
-      ]);
-      const [w, l, h] = manifest.size;
-      return decodeStripVolume(sImg, { name: manifest.name, w, l, h, pivot: manifest.pivot, offset: manifest.offset }, {
-        normals: nImg, materials: mImg, emissive: eImg,
-      });
+      return decodeManifestFrame(manifest, manifest.files, manifest.name, manifestResolver(hintUrl), opts.signal);
     }
     case "strip": {
       const img = await decodePng(bytes);

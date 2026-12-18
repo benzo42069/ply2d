@@ -23,6 +23,27 @@ namespace Ply2D
         {
             public int slices;
             public int[] size;
+            public FramesInfo frames;
+        }
+
+        [Serializable]
+        private struct FramesInfo
+        {
+            public float[] durations;
+            public ClipInfo[] clips;
+        }
+
+        /// <summary>A named frame range from a ply2d manifest (<c>frames.clips</c>).</summary>
+        [Serializable]
+        public struct ClipInfo
+        {
+            public string name;
+            public int from;
+            public int to;
+            /// <summary>"forward", "reverse", "pingpong" or "pingpong_reverse".</summary>
+            public string direction;
+            /// <summary>0 = loop forever.</summary>
+            public int repeat;
         }
 
         [Header("Source")]
@@ -62,6 +83,18 @@ namespace Ply2D
         public int baseSortingOrder;
         public string sortingLayerName = "Default";
 
+        [Header("Animation")]
+        [Tooltip("One slice strip per frame, in the order of the manifest's frames.files (ply2d convert --frames). Same size as sliceStrip.")]
+        public Texture2D[] frameStrips;
+
+        [Tooltip("Per-frame durations in ms; read from the manifest when empty.")]
+        public float[] frameDurations;
+
+        [Tooltip("Clip to play (from the manifest's frames.clips); empty plays every frame.")]
+        public string clip = "";
+
+        public bool playFrames = true;
+
         [Header("Shadow")]
         public bool shadow = true;
         public Color shadowColor = new Color(0.08f, 0.1f, 0.14f, 0.28f);
@@ -85,6 +118,32 @@ namespace Ply2D
         private float _initialYawDegrees;
         private float _spreadOffset;
         private float _spreadVel;
+
+        private Sprite[][] _frameSprites;
+        private ClipInfo[] _clips = Array.Empty<ClipInfo>();
+        private int[] _seq = Array.Empty<int>();
+        private int _seqPos;
+        private int _loops;
+        private int _repeat;
+        private bool _restFirst;
+        private float _frameAcc;
+        private int _shownFrame = -1;
+        private string _builtClip;
+        private Texture2D[] _builtFrameStrips;
+        private int _builtFrameCount;
+
+        /// <summary>Index of the animation frame currently shown (0 without frames).</summary>
+        public int CurrentFrame => _seq.Length > 0 ? _seq[_seqPos] : 0;
+
+        /// <summary>Play a clip by name, or every frame with an empty name.</summary>
+        public void Play(string clipName = "")
+        {
+            clip = clipName ?? "";
+            playFrames = true;
+            BuildSequence();
+        }
+
+        public void Pause() => playFrames = false;
 
         /// <summary>Yaw rotation in radians (mirrors <see cref="yawDegrees"/>).</summary>
         public float YawRadians
@@ -135,6 +194,9 @@ namespace Ply2D
             if (manifest != null && !string.IsNullOrEmpty(manifest.text))
             {
                 var parsed = JsonUtility.FromJson<StackManifest>(manifest.text);
+                if (parsed.frames.clips != null) _clips = parsed.frames.clips;
+                if ((frameDurations == null || frameDurations.Length == 0) && parsed.frames.durations != null)
+                    frameDurations = parsed.frames.durations;
                 if (parsed.slices > 0) return parsed.slices;
                 if (parsed.size != null && parsed.size.Length >= 3 && parsed.size[2] > 0) return parsed.size[2];
             }
@@ -156,7 +218,9 @@ namespace Ply2D
                 _builtCount == count &&
                 _builtTex == sliceStrip &&
                 Mathf.Approximately(_builtPpu, pixelsPerUnit) &&
-                _builtShadow == shadow)
+                _builtShadow == shadow &&
+                _builtFrameStrips == frameStrips &&
+                (frameStrips?.Length ?? 0) == _builtFrameCount)
             {
                 ApplyTransform();
                 return;
@@ -214,7 +278,120 @@ namespace Ply2D
             _builtTex = sliceStrip;
             _builtPpu = pixelsPerUnit;
             _builtShadow = shadow;
+            _builtFrameStrips = frameStrips;
+            _builtFrameCount = frameStrips?.Length ?? 0;
+            BuildFrameSprites(count, w, h);
             ApplyTransform();
+        }
+
+        // Slice sprites for every animation frame, created once; frames switch by swapping sprites.
+        private void BuildFrameSprites(int count, int w, int h)
+        {
+            _frameSprites = null;
+            _shownFrame = -1;
+            if (frameStrips == null || frameStrips.Length < 2) return;
+            var all = new Sprite[frameStrips.Length][];
+            for (int f = 0; f < frameStrips.Length; f++)
+            {
+                var strip = frameStrips[f];
+                if (strip == null || strip.width != w * count || strip.height != h)
+                {
+                    Debug.LogWarning($"SpriteStack: frame strip {f} must match sliceStrip ({w * count}x{h}).", this);
+                    DestroyFrameSprites(all);
+                    return;
+                }
+                all[f] = new Sprite[count];
+                for (int z = 0; z < count; z++)
+                {
+                    var sp = Sprite.Create(strip, new Rect(z * w, 0, w, h), new Vector2(0.5f, 0.5f), pixelsPerUnit, 0, SpriteMeshType.FullRect);
+                    sp.hideFlags = HideFlags.DontSave;
+                    all[f][z] = sp;
+                }
+            }
+            _frameSprites = all;
+            BuildSequence();
+        }
+
+        private static void DestroyFrameSprites(Sprite[][] sets)
+        {
+            if (sets == null) return;
+            foreach (var set in sets)
+            {
+                if (set == null) continue;
+                foreach (var sp in set) DestroySafe(sp);
+            }
+        }
+
+        private void BuildSequence()
+        {
+            _builtClip = clip;
+            if (_frameSprites == null) { _seq = Array.Empty<int>(); return; }
+            int n = _frameSprites.Length, from = 0, to = n - 1;
+            string dir = "forward";
+            _repeat = 0;
+            if (!string.IsNullOrEmpty(clip))
+            {
+                bool found = false;
+                foreach (var c in _clips)
+                {
+                    if (c.name != clip) continue;
+                    from = Mathf.Clamp(Mathf.Min(c.from, c.to), 0, n - 1);
+                    to = Mathf.Clamp(Mathf.Max(c.from, c.to), 0, n - 1);
+                    dir = string.IsNullOrEmpty(c.direction) ? "forward" : c.direction;
+                    _repeat = c.repeat;
+                    found = true;
+                    break;
+                }
+                if (!found) Debug.LogWarning($"SpriteStack: unknown clip '{clip}'.", this);
+            }
+            var seq = new System.Collections.Generic.List<int>();
+            for (int i = from; i <= to; i++) seq.Add(i);
+            if (dir == "reverse") seq.Reverse();
+            else if ((dir == "pingpong" || dir == "pingpong_reverse") && seq.Count > 1)
+            {
+                if (dir == "pingpong_reverse") seq.Reverse();
+                for (int i = seq.Count - 2; i >= 1; i--) seq.Add(seq[i]);
+            }
+            // Finite ping-pong clips come to rest on their first frame, like createFlipbook.
+            _restFirst = dir == "pingpong" || dir == "pingpong_reverse";
+            _seq = seq.ToArray();
+            _seqPos = 0;
+            _loops = 0;
+            _frameAcc = 0f;
+            ShowFrame(_seq[0]);
+        }
+
+        private void ShowFrame(int f)
+        {
+            if (_frameSprites == null || f == _shownFrame || _sliceRenderers == null) return;
+            var set = _frameSprites[f];
+            for (int z = 0; z < _sliceRenderers.Length && z < set.Length; z++)
+            {
+                _sliceRenderers[z].sprite = set[z];
+                if (_shadowRenderers != null && _shadowRenderers[z] != null) _shadowRenderers[z].sprite = set[z];
+            }
+            _shownFrame = f;
+        }
+
+        private void AdvanceFrames(float dtMs)
+        {
+            if (_seq.Length == 0 || !playFrames) return;
+            _frameAcc += dtMs;
+            for (int guard = 0; guard < 1000; guard++)
+            {
+                int f = _seq[_seqPos];
+                float dur = frameDurations != null && f < frameDurations.Length && frameDurations[f] > 0f ? frameDurations[f] : 100f;
+                if (_frameAcc < dur) break;
+                _frameAcc -= dur;
+                if (_seqPos + 1 < _seq.Length) _seqPos++;
+                else
+                {
+                    _loops++;
+                    if (_repeat > 0 && _loops >= _repeat) { playFrames = false; _frameAcc = 0f; if (_restFirst) _seqPos = 0; break; }
+                    _seqPos = 0;
+                }
+            }
+            ShowFrame(_seq[_seqPos]);
         }
 
         private Transform CreateLayer(string pivotName, string layerName, Sprite sprite, out Transform layer, out SpriteRenderer sr)
@@ -262,6 +439,10 @@ namespace Ply2D
                 for (int i = 0; i < _createdSprites.Length; i++) DestroySafe(_createdSprites[i]);
                 _createdSprites = null;
             }
+            DestroyFrameSprites(_frameSprites);
+            _frameSprites = null;
+            _seq = Array.Empty<int>();
+            _shownFrame = -1;
 
             _slicePivots = null;
             _sliceLayers = null;
@@ -286,6 +467,12 @@ namespace Ply2D
             {
                 _dirty = false;
                 RebuildIfNeeded();
+            }
+
+            if (Application.isPlaying)
+            {
+                if (_builtClip != clip) BuildSequence(); // clip changed in the inspector or from code
+                AdvanceFrames(Mathf.Min(Time.deltaTime, 1f) * 1000f);
             }
 
             float dt = Mathf.Clamp(Time.deltaTime, 0f, 0.05f);

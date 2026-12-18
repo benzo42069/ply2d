@@ -6,6 +6,7 @@ import {
   SpriteRig,
   SpriteScene,
   SpriteStack,
+  useFlipbook,
   useSpriteVolume,
   type SpriteSceneHandle,
   type SpriteStackHandle,
@@ -14,6 +15,85 @@ import {
 (globalThis as unknown as { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
 describe("React adapter", () => {
+  it("useFlipbook loads frames lazily and <SpriteStack frames> draws them", async () => {
+    await import("../src/anim.js");
+    const f0 = createVolume(4, 4, 3).fillBox(0, 0, 0, 3, 3, 2, [200, 60, 50]).build({ normals: true });
+    const f1 = createVolume(4, 4, 3).fillBox(1, 1, 0, 2, 2, 2, [60, 200, 50]).build({ normals: true });
+    // A FrameSource-like flipbook source: use the hook with a direct Volume (single frame), then a real flipbook.
+    const container = document.createElement("div");
+    document.body.appendChild(container);
+    const root = createRoot(container);
+    let hookOut: ReturnType<typeof useFlipbook> | null = null;
+    let slices: number | undefined;
+    let renders = 0;
+    function Probe() { renders++; hookOut = useFlipbook(f0, { clip: null, slices, normalsMap: null }); return null; }
+    await act(async () => { root.render(createElement(Probe)); });
+    for (let i = 0; i < 10; i++) await act(async () => { await new Promise((r) => setTimeout(r, 2)); });
+    expect(hookOut!.status).toBe("ready");
+    expect(hookOut!.flipbook!.frames.length).toBe(1);
+    // Re-rendering with equal options keeps the flipbook; changing any load option (here `slices`) reloads.
+    const first = hookOut!.flipbook;
+    await act(async () => { root.render(createElement(Probe)); });
+    for (let i = 0; i < 5; i++) await act(async () => { await new Promise((r) => setTimeout(r, 2)); });
+    expect(hookOut!.flipbook).toBe(first);
+    slices = 3;
+    await act(async () => { root.render(createElement(Probe)); });
+    for (let i = 0; i < 10; i++) await act(async () => { await new Promise((r) => setTimeout(r, 2)); });
+    expect(renders).toBeGreaterThan(2);
+    expect(hookOut!.flipbook).not.toBe(first);
+    const { createFlipbook } = await import("../src/anim.js");
+    const fb = createFlipbook({ frames: [f0, f1], autoplay: false });
+    const ref = createRef<SpriteStackHandle>();
+    await act(async () => { root.render(createElement(SpriteStack, { ref, frames: fb, pauseOffscreen: false, size: 24 })); });
+    const a = Array.from(ref.current!.controller!.stage.buf32);
+    fb.seek(1);
+    await act(async () => { root.render(createElement(SpriteStack, { ref, frames: fb, pauseOffscreen: false, size: 24, yaw: 0.55 })); });
+    expect(Array.from(ref.current!.controller!.stage.buf32)).not.toEqual(a);
+    act(() => root.unmount());
+    container.remove();
+  });
+
+  it("SpriteStack shading presets and ao prop change the render; ao bakes once and ao=false ignores it; glow loads lazily", async () => {
+    const mk = () => createVolume(12, 12, 8).fillBox(0, 0, 0, 11, 11, 1, [180, 180, 180]).fillBox(0, 0, 2, 3, 11, 7, [200, 120, 90]).build({ normals: true });
+    const container = document.createElement("div");
+    document.body.appendChild(container);
+    const root = createRoot(container);
+    const ref = createRef<SpriteStackHandle>();
+    const snap = () => Array.from(ref.current!.controller!.stage.buf32);
+    // Render, then let lazily imported modules (ply2d/shading, ply2d/post) resolve and re-render.
+    // Warm vitest's transform cache so the component's own dynamic import() resolves within a few ticks.
+    await Promise.all([import("../src/shading.js"), import("../src/post.js")]);
+    const settle = async (fn: () => void) => {
+      await act(async () => { fn(); });
+      for (let i = 0; i < 10; i++) await act(async () => { await new Promise((r) => setTimeout(r, 2)); });
+    };
+    const vol = mk();
+    await settle(() => root.render(createElement(SpriteStack, { ref, src: vol, pauseOffscreen: false })));
+    const plain = snap();
+    await settle(() => root.render(createElement(SpriteStack, { ref, src: vol, pauseOffscreen: false, shading: "warm" })));
+    const warm = snap();
+    expect(warm).not.toEqual(plain);
+    await settle(() => root.render(createElement(SpriteStack, { ref, src: vol, pauseOffscreen: false, ao: true })));
+    expect(vol.vAO).toBeTruthy();
+    const withAO = snap();
+    expect(withAO).not.toEqual(plain);
+    await settle(() => root.render(createElement(SpriteStack, { ref, src: vol, pauseOffscreen: false, ao: false })));
+    expect(snap()).toEqual(plain);
+    const onError = vi.fn();
+    await settle(() => root.render(createElement(SpriteStack, { ref, src: vol, pauseOffscreen: false, shading: "nope" as never, onError })));
+    expect(onError).toHaveBeenCalledWith(expect.any(RangeError));
+    // glow needs emissive voxels: a lamp volume
+    const lamp = createVolume(8, 8, 10).fillBox(3, 3, 0, 4, 4, 7, [60, 60, 70]).fillBox(2, 2, 8, 5, 5, 9, [255, 220, 120], 0, true).build({ normals: true });
+    const post = vi.fn();
+    await settle(() => root.render(createElement(SpriteStack, { ref, src: lamp, pauseOffscreen: false, background: "#16182a" })));
+    const dim = snap();
+    await settle(() => root.render(createElement(SpriteStack, { ref, src: lamp, pauseOffscreen: false, background: "#16182a", glow: { radius: 3 }, postProcess: post })));
+        expect(snap()).not.toEqual(dim);
+    expect(post).toHaveBeenCalled();
+    act(() => root.unmount());
+    container.remove();
+  });
+
   it("mounts SpriteStack with a Volume passed to src, forwards imperative ref, and sets a11y attributes", () => {
     const vol = createVolume(6, 6, 4).fillBox(0, 0, 0, 5, 5, 3, [200, 90, 50]).build();
     const container = document.createElement("div");

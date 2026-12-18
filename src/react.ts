@@ -4,6 +4,7 @@ import {
   useCallback,
   useEffect,
   useImperativeHandle,
+  useMemo,
   useRef,
   useState,
   type CanvasHTMLAttributes,
@@ -24,13 +25,14 @@ import {
   type SpriteStackPose,
 } from "./controller.js";
 import {
+  loadFrames,
   loadVolume,
   type LoadVolumeOptions,
   type VolumeFormat,
   type VolumeSource,
 } from "./importers/load.js";
 import { clamp, mul3, mulVec3, packRgba, parseColor, rotZXY } from "./math.js";
-import { applyOutlines, drawProjectedShadow, drawVolumeInverse, makeLight } from "./raster.js";
+import { applyOutlines, DEFAULT_SHADING, drawProjectedShadow, drawVolumeInverse, makeLight } from "./raster.js";
 import { composeHierarchy } from "./rig.js";
 import {
   createLoop,
@@ -39,6 +41,8 @@ import {
   type Scene,
   type SceneEntity,
 } from "./scene.js";
+import type { BloomOptions } from "./post.js";
+import type { AOOptions, ShadingPresetName } from "./shading.js";
 import { createStage } from "./stage.js";
 import type {
   ColorInput,
@@ -46,7 +50,10 @@ import type {
   RgbaImage,
   RigPartMeta,
   RigPartState,
+  FrameSource,
+  ShadingModel,
   ShadowInstance,
+  Stage,
   Vec3,
   Volume,
 } from "./types.js";
@@ -188,11 +195,112 @@ export interface SpriteStackHandle {
   toDataURL(type?: string): string;
 }
 
+// Options string used for each volume's last AO bake (so changed options re-bake).
+const aoBakeKey = new WeakMap<Volume, string>();
+
+// `ply2d/shading` and `ply2d/post` load on demand, only when a component uses `shading` names, `ao` or
+// `glow`, so the base React entry stays small (like the lazy importers).
+type ShadingMod = typeof import("./shading.js");
+type PostMod = typeof import("./post.js");
+let shadingMod: ShadingMod | null = null;
+let postMod: PostMod | null = null;
+let shadingLoad: Promise<ShadingMod> | null = null;
+let postLoad: Promise<PostMod> | null = null;
+// A failed load (e.g. a transient chunk error) is forgotten so the next use retries.
+const loadShading = () => (shadingLoad ??= import("./shading.js").then((m) => (shadingMod = m), (e) => { shadingLoad = null; throw e; }));
+const loadPost = () => (postLoad ??= import("./post.js").then((m) => (postMod = m), (e) => { postLoad = null; throw e; }));
+
+/** Returns the module once loaded (re-rendering the component when it arrives), else null. */
+function useLazyModule<T>(needed: boolean, current: () => T | null, load: () => Promise<T>, onError: (e: Error) => void): T | null {
+  const [, bump] = useState(0);
+  const mod = current();
+  useEffect(() => {
+    if (!needed || mod) return;
+    let live = true;
+    load().then(() => { if (live) bump((n) => n + 1); }, (e: unknown) => { if (live) onError(e instanceof Error ? e : new Error(String(e))); });
+    return () => { live = false; };
+  }, [needed, mod]);
+  return mod;
+}
+
+// Clip each flipbook was created with, so the hook's clip effect skips its first run.
+const createdWith = new WeakMap<object, string | null>();
+
+/** Result of `useFlipbook`. */
+export interface UseFlipbookResult {
+  /** The flipbook once frames are loaded (pass it to `<SpriteStack frames>`). */
+  flipbook: import("./anim.js").Flipbook | null;
+  status: VolumeLoadStatus;
+  error: Error | null;
+}
+
+/**
+ * Load an animated `.aseprite`, `.vox` or `ply2d-stack/1` manifest with frames into a flipbook
+ * (`ply2d/anim` loads on demand). Changing `clip` plays that clip.
+ *
+ * @example
+ * const { flipbook } = useFlipbook("/sprites/hero.aseprite", { clip: running ? "run" : "idle" });
+ * return <SpriteStack frames={flipbook} scale={6} />;
+ */
+// Byte and image values in options (e.g. normalsMap) are keyed by identity instead of serialised.
+const objectKeys = new WeakMap<object, number>();
+let nextObjectKey = 1;
+function objectKey(o: object): number {
+  let k = objectKeys.get(o);
+  if (!k) objectKeys.set(o, (k = nextObjectKey++));
+  return k;
+}
+
+export function useFlipbook(
+  source: VolumeSource | null | undefined,
+  options: Omit<LoadVolumeOptions, "signal"> & { clip?: string | null; autoplay?: boolean; speed?: number } = {},
+): UseFlipbookResult {
+  const [state, setState] = useState<UseFlipbookResult>({ flipbook: null, status: source ? "loading" : "idle", error: null });
+  const optsRef = useRef(options);
+  optsRef.current = options;
+  // Every load option (not the playback ones) is part of the key, so changing any of them reloads.
+  const { clip: _c, autoplay: _a, speed: _s, ...keyOpts } = options;
+  const loadKey = JSON.stringify(keyOpts, (k, v) => (!k || !v || typeof v !== "object" || Array.isArray(v) ? v
+    : typeof URL !== "undefined" && v instanceof URL ? String(v)
+    : ArrayBuffer.isView(v) || v instanceof ArrayBuffer || "data" in v ? `#${objectKey(v)}` : v));
+  useEffect(() => {
+    if (!source) { setState({ flipbook: null, status: "idle", error: null }); return; }
+    const ac = new AbortController();
+    setState((prev) => ({ flipbook: prev.flipbook, status: "loading", error: null }));
+    const { clip, autoplay, speed, ...loadOpts } = optsRef.current;
+    Promise.all([loadFrames(source, { ...loadOpts, signal: ac.signal }), import("./anim.js")])
+      .then(([data, anim]) => {
+        if (ac.signal.aborted) return;
+        const hasClip = !!clip && data.clips.some((c) => c.name === clip);
+        const fb = anim.createFlipbook({ ...data, clip: hasClip ? clip! : undefined, autoplay, speed });
+        createdWith.set(fb, hasClip ? clip! : null);
+        setState({ flipbook: fb, status: "ready", error: null });
+      })
+      .catch((err: unknown) => {
+        if (ac.signal.aborted) return;
+        setState({ flipbook: null, status: "error", error: err instanceof Error ? err : new Error(String(err)) });
+      });
+    return () => ac.abort();
+  }, [source, loadKey]);
+  const fb = state.flipbook;
+  useEffect(() => {
+    if (!fb || options.clip === undefined) return;
+    // The flipbook was just created with this clip (honouring `autoplay`); don't start it again here.
+    if (createdWith.get(fb) === options.clip) { createdWith.delete(fb); return; }
+    createdWith.delete(fb);
+    if (options.clip === null || fb.clips.some((c) => c.name === options.clip)) fb.play(options.clip, { restart: true });
+  }, [fb, options.clip]);
+  useEffect(() => { if (fb && options.speed !== undefined) fb.speed = options.speed; }, [fb, options.speed]);
+  return state;
+}
+
 /** Props for `<SpriteStack />`. Mirrors `createSpriteStack` options with declarative loading. */
 export interface SpriteStackProps
   extends Omit<CanvasHTMLAttributes<HTMLCanvasElement>, "children" | "onError" | "onLoad"> {
   /** URL, binary buffer, `Blob`, `RgbaImage`, or pre-decoded `Volume`. */
   src?: VolumeSource | null;
+  /** Animated frames (e.g. from `useFlipbook` or `createFlipbook`); drawn instead of `src` when set. */
+  frames?: FrameSource | null;
   /** Required when `src` is a raw horizontal PNG slice strip without a `.stack.json` manifest. */
   slices?: number;
   /** Optional companion maps (`normals`, `materials`, `emissive`) for raw slice strips. */
@@ -241,6 +349,26 @@ export interface SpriteStackProps
   pauseOffscreen?: boolean;
   /** Respect `prefers-reduced-motion: reduce` by disabling auto-spin, tilt, and shatter (default `true`). */
   reducedMotion?: boolean;
+  /**
+   * Cel-shading look: a preset name (`"warm"`, `"dusk"`, `"pastel"`, `"noir"`, `"gameboy"`) or a custom
+   * model. Preset names load `ply2d/shading` on first use (the classic look shows until it arrives).
+   */
+  shading?: ShadingModel | ShadingPresetName;
+  /**
+   * Ambient occlusion: `true` (or options) bakes it into the volume (re-baked when the options change),
+   * `false` ignores any baked AO. Default: use AO only if the volume already has it. Baking mutates the
+   * volume, so components sharing one `Volume` object share its AO. Loads `ply2d/shading` on first use,
+   * so the first frames render without AO; call `computeAO` yourself before mounting to avoid that.
+   */
+  ao?: boolean | AOOptions;
+  /**
+   * Glow around emissive voxels: `true` for defaults, or `applyBloom` options. Loads `ply2d/post` on
+   * first use, so the first frames render without glow. For glow on the very first frame (e.g. before
+   * `toDataURL`), import `applyBloom` yourself and pass it via `postProcess`.
+   */
+  glow?: boolean | BloomOptions;
+  /** Custom stage post-processing, run after `glow`. */
+  postProcess?: (stage: Stage) => void;
   /** Called when `yaw`, `pitch`, or `roll` changes during interaction or auto-spin. */
   onPoseChange?: (pose: SpriteStackPose) => void;
   /** Called after an async `src` resolves into a `Volume`. */
@@ -260,6 +388,7 @@ export const SpriteStack = /* @__PURE__ */ forwardRef<SpriteStackHandle, SpriteS
   function SpriteStack(props, forwardedRef) {
     const {
       src,
+      frames,
       slices,
       maps,
       importOptions,
@@ -284,6 +413,10 @@ export const SpriteStack = /* @__PURE__ */ forwardRef<SpriteStackHandle, SpriteS
       paused,
       pauseOffscreen,
       reducedMotion,
+      shading,
+      ao,
+      glow,
+      postProcess,
       onPoseChange,
       onLoad,
       onError,
@@ -320,6 +453,42 @@ export const SpriteStack = /* @__PURE__ */ forwardRef<SpriteStackHandle, SpriteS
       if (volume && !isDirect) onLoadRef.current?.(volume);
     }, [volume, isDirect]);
 
+    const reportError = (e: Error) => onErrorRef.current?.(e);
+    const shadingLib = useLazyModule(typeof shading === "string" && shading !== "classic" || !!ao, () => shadingMod, loadShading, reportError);
+    const [shadingModel, shadingError] = useMemo((): [ShadingModel, Error | null] => {
+      if (!shading || typeof shading !== "string") return [shading || DEFAULT_SHADING, null];
+      if (!shadingLib) return [DEFAULT_SHADING, null]; // classic until the presets arrive
+      try { return [shadingLib.resolveShading(shading), null]; } catch (e) { return [DEFAULT_SHADING, e as Error]; }
+    }, [shading, shadingLib]);
+    useEffect(() => { if (shadingError) onErrorRef.current?.(shadingError); }, [shadingError]);
+    const aoKey = typeof ao === "object" ? JSON.stringify(ao) : ao;
+    // Bake AO when requested and re-bake when the AO options change. computeAO mutates the volume in
+    // place, so a Volume shared between components shares its AO.
+    const aoVersion = useMemo(() => {
+      if (!volume || !ao || !shadingLib) return 0;
+      const key = String(aoKey);
+      if (!volume.vAO || aoBakeKey.get(volume) !== key) {
+        shadingLib.computeAO(volume, typeof ao === "object" ? ao : undefined);
+        aoBakeKey.set(volume, key);
+      }
+      return 1;
+      // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [volume, aoKey, shadingLib]);
+    const aoFlag = ao === false ? false : undefined;
+    const glowKey = typeof glow === "object" ? JSON.stringify(glow) : glow;
+    const postRef = useRef(postProcess);
+    postRef.current = postProcess;
+    const postLib = useLazyModule(!!glow, () => postMod, loadPost, reportError);
+    const post = useMemo(() => {
+      const bloom = glow && postLib ? (typeof glow === "object" ? glow : {}) : null;
+      if (!bloom && !postProcess) return undefined;
+      return (st: Stage) => {
+        if (bloom) postLib!.applyBloom(st, bloom);
+        postRef.current?.(st);
+      };
+      // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [glowKey, !!postProcess, postLib]);
+
     useEffect(() => {
       if (error) onErrorRef.current?.(error);
     }, [error]);
@@ -329,6 +498,7 @@ export const SpriteStack = /* @__PURE__ */ forwardRef<SpriteStackHandle, SpriteS
       if (!canvas) return;
       const ctrl = createSpriteStack(canvas, {
         volume,
+        frames: frames ?? null,
         yaw: yaw ?? defaultYaw,
         pitch: pitch ?? defaultPitch,
         roll: roll ?? defaultRoll,
@@ -347,6 +517,9 @@ export const SpriteStack = /* @__PURE__ */ forwardRef<SpriteStackHandle, SpriteS
         paused,
         pauseOffscreen,
         reducedMotion,
+        shading: shadingModel,
+        ao: aoFlag,
+        postProcess: post,
         onPoseChange: (p) => onPoseRef.current?.(p),
       });
       ctrlRef.current = ctrl;
@@ -360,7 +533,8 @@ export const SpriteStack = /* @__PURE__ */ forwardRef<SpriteStackHandle, SpriteS
 
     useEffect(() => {
       ctrlRef.current?.update({
-        volume,
+        volume: frames ? frames.volume : volume,
+        frames: frames ?? null,
         yaw,
         pitch,
         roll,
@@ -379,11 +553,14 @@ export const SpriteStack = /* @__PURE__ */ forwardRef<SpriteStackHandle, SpriteS
         paused,
         pauseOffscreen,
         reducedMotion,
+        shading: shadingModel,
+        ao: aoFlag,
+        postProcess: post,
       });
     }, [
-      volume, yaw, pitch, roll, autoSpin, interactive, size, scale, squash,
+      volume, frames, yaw, pitch, roll, autoSpin, interactive, size, scale, squash,
       spacing, spread, outline, shadow, background, lightDir, planeHysteresis,
-      paused, pauseOffscreen, reducedMotion,
+      paused, pauseOffscreen, reducedMotion, shadingModel, aoFlag, aoKey, aoVersion, post,
     ]);
 
     useImperativeHandle(forwardedRef, () => ({

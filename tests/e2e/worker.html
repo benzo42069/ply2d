@@ -1,0 +1,23 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><title>ply2d worker e2e</title>
+<style>body{margin:0;background:#16182a;display:grid;place-items:center;min-height:100vh}</style></head>
+<body>
+<canvas id="c"></canvas>
+<script type="module">
+  import { createVolume, MAT_GLASS } from "../../dist/index.js";
+  import { createWorkerSpriteStack } from "../../dist/worker.js";
+  import { editVolume } from "../../dist/edit.js";
+  const lamp = createVolume(14, 14, 26, { name: "lamp" })
+    .fillBox(6, 6, 0, 7, 7, 18, [60, 64, 74]).fillBox(4, 4, 0, 9, 9, 1, [70, 74, 84])
+    .fillBox(5, 5, 21, 8, 8, 23, [255, 210, 120], MAT_GLASS, true).fillBox(4, 4, 24, 9, 9, 24, [60, 64, 74]).build({ normals: true });
+  const state = { rendered: 0, ms: [], errors: [] };
+  window.__e2e = state;
+  const stack = createWorkerSpriteStack(document.getElementById("c"), {
+    volume: lamp, scale: 6, interactive: true, autoSpin: 0.6, shading: "dusk", glow: { radius: 4 }, background: "#16182a",
+    onRendered: (ms) => { state.rendered++; state.ms.push(ms); },
+  });
+  state.inWorker = stack.inWorker;
+  window.__stack = stack;
+  window.__edit = () => { const ed = editVolume(lamp); ed.carveSphere(7, 7, 10, 3); ed.commit(); stack.render(); };
+</script>
+</body></html>

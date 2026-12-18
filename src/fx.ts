@@ -1,5 +1,5 @@
 import { clamp, packRgba, wrapAngle } from "./math.js";
-import type { RgbaImage, Stage, Vec2, Vec3, VfxStrip, VfxStripSpec } from "./types.js";
+import type { Color3, Mat3, RgbaImage, Stage, Vec2, Vec3, VfxStrip, VfxStripSpec } from "./types.js";
 
 /**
  * Decode a crisp 1px-outlined opaque VFX strip (horizontal frames of size `fw x fh`).
@@ -282,4 +282,169 @@ export function hasTangentCrossed(prevPost: Vec2, nextPost: Vec2, target: Vec2, 
   const phiTarget = Math.atan2(target[1] - nextPost[1], target[0] - nextPost[0]);
   const delta = wrapAngle(phiTarget - phiSeg);
   return winding === 1 ? delta >= 0 : delta <= 0;
+}
+
+// ---------------------------------------------------------------------------------------------
+// Voxel debris: physical 1px/2px particles for shattering, explosions and impacts
+// ---------------------------------------------------------------------------------------------
+
+export interface DebrisOptions {
+  /** Maximum live particles; the oldest are recycled when full (default 4096). */
+  max?: number;
+  /** Gravity along world z in voxels/s² (default -160). */
+  gravity?: number;
+  /** Vertical restitution on ground hits, 0..1 (default 0.35). */
+  bounce?: number;
+  /** Horizontal speed kept per ground impact, 0..1 (default 0.7); resting debris slows with a time-based drag. */
+  friction?: number;
+  /** Seconds a particle lives (default 1.6; ±25% jitter). */
+  life?: number;
+  /** Particle size in art pixels: 1 or 2 (default 1). */
+  size?: 1 | 2;
+  /** Seed for the jitter, so runs are reproducible (default 1). */
+  seed?: number;
+}
+
+/** World placement of a volume (same `M`/`bx`/`by`/`bz` the renderer uses). */
+export interface DebrisPose { M: Mat3; bx: number; by: number; bz: number }
+
+export interface DebrisSpawnOptions {
+  /** Blast centre in the volume's local voxel coordinates (default: centroid of the voxels). */
+  origin?: Vec3;
+  /** Outward speed in voxels/s (default 30). */
+  impulse?: number;
+  /** Extra upward speed (default 25). */
+  upward?: number;
+  /** Random speed variation, 0..1 (default 0.4). */
+  jitter?: number;
+  /** Spawn at most this many particles (evenly sampled; default all). */
+  limit?: number;
+}
+
+export interface Debris {
+  readonly count: number;
+  /** Spawn one particle in world space with a packed RGBA colour. */
+  spawn(x: number, y: number, z: number, vx: number, vy: number, vz: number, color: number, life?: number): void;
+  /** Turn voxels (e.g. from `editVolume().carveSphere`) into flying particles. */
+  spawnVoxels(voxels: ReadonlyArray<{ x: number; y: number; z: number; color: Color3 }>, pose: DebrisPose, opts?: DebrisSpawnOptions): void;
+  update(dt: number): void;
+  /** Depth-tested draw into a stage (call after outlines so particles stay crisp). */
+  draw(stage: Stage, view: { originX: number; originY: number; squash?: number; lift?: number }): void;
+  clear(): void;
+}
+
+/**
+ * A pool of voxel debris particles with gravity, ground bounce and friction, drawn depth-tested
+ * into the shared stage so they pass behind and in front of sprites correctly.
+ *
+ * @example
+ * const debris = createDebris({ size: 2 });
+ * debris.spawnVoxels(editVolume(rock).carveSphere(6, 6, 4, 3), pose, { impulse: 70 });
+ * // each frame: debris.update(dt); scene.render({ onAfterOutlines: (st, ox, oy) => debris.draw(st, { originX: ox, originY: oy }) });
+ */
+export function createDebris(opts: DebrisOptions = {}): Debris {
+  const max = Math.max(1, Math.floor(opts.max ?? 4096));
+  const gravity = opts.gravity ?? -160;
+  const bounce = clamp(opts.bounce ?? 0.35, 0, 1);
+  const friction = clamp(opts.friction ?? 0.7, 0, 1);
+  const life0 = opts.life ?? 1.6;
+  const size = opts.size === 2 ? 2 : 1;
+  const px = new Float32Array(max), py = new Float32Array(max), pz = new Float32Array(max);
+  const vx = new Float32Array(max), vy = new Float32Array(max), vz = new Float32Array(max);
+  const life = new Float32Array(max), col = new Uint32Array(max);
+  let n = 0;
+  let seed = (opts.seed ?? 1) >>> 0 || 1;
+  const rnd = () => { seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0; return seed / 4294967296; };
+
+  const debris: Debris = {
+    get count() { return n; },
+    spawn(x, y, z, ax, ay, az, color, l = life0 * (0.75 + rnd() * 0.5)) {
+      let i: number;
+      if (n < max) i = n++;
+      else {
+        // Pool full: recycle the particle closest to expiring.
+        i = 0;
+        for (let k = 1; k < n; k++) if (life[k] < life[i]) i = k;
+      }
+      px[i] = x; py[i] = y; pz[i] = z; vx[i] = ax; vy[i] = ay; vz[i] = az; life[i] = l; col[i] = color >>> 0;
+    },
+    spawnVoxels(voxels, pose, so = {}) {
+      if (voxels.length === 0) return;
+      const { M, bx, by, bz } = pose;
+      let ox: number, oy: number, oz: number;
+      if (so.origin) [ox, oy, oz] = so.origin;
+      else {
+        ox = 0; oy = 0; oz = 0;
+        for (const v of voxels) { ox += v.x; oy += v.y; oz += v.z; }
+        ox /= voxels.length; oy /= voxels.length; oz /= voxels.length;
+      }
+      const impulse = so.impulse ?? 30, upward = so.upward ?? 25, jitter = clamp(so.jitter ?? 0.4, 0, 1);
+      const stride = so.limit && so.limit > 0 ? Math.max(1, voxels.length / so.limit) : 1;
+      for (let f = 0; f < voxels.length; f += stride) {
+        const v = voxels[Math.floor(f)];
+        const lx = v.x - ox, ly = v.y - oy, lz = v.z - oz;
+        const len = Math.hypot(lx, ly, lz) || 1;
+        const sp = impulse * (1 - jitter + rnd() * 2 * jitter);
+        // Local outward direction rotated into world space.
+        const dxl = lx / len, dyl = ly / len, dzl = lz / len;
+        const wdx = M[0] * dxl + M[1] * dyl + M[2] * dzl;
+        const wdy = M[3] * dxl + M[4] * dyl + M[5] * dzl;
+        const wdz = M[6] * dxl + M[7] * dyl + M[8] * dzl;
+        const wx = bx + M[0] * v.x + M[1] * v.y + M[2] * v.z;
+        const wy = by + M[3] * v.x + M[4] * v.y + M[5] * v.z;
+        const wz = bz + M[6] * v.x + M[7] * v.y + M[8] * v.z;
+        debris.spawn(wx, wy, wz, wdx * sp, wdy * sp, wdz * sp + upward * (0.6 + rnd() * 0.8), packRgba(v.color[0], v.color[1], v.color[2]));
+      }
+    },
+    update(dt) {
+      if (!(dt > 0)) return;
+      for (let i = 0; i < n; i++) {
+        life[i] -= dt;
+        if (life[i] <= 0) {
+          // Swap-remove; keep the recycle cursor valid.
+          const last = --n;
+          if (i !== last) {
+            px[i] = px[last]; py[i] = py[last]; pz[i] = pz[last];
+            vx[i] = vx[last]; vy[i] = vy[last]; vz[i] = vz[last];
+            life[i] = life[last]; col[i] = col[last];
+          }
+          i--;
+          continue;
+        }
+        const resting = pz[i] === 0 && vz[i] === 0;
+        if (resting) {
+          // Sliding on the ground: exponential drag in time (frame-rate independent).
+          const drag = Math.exp(-6 * dt);
+          vx[i] *= drag; vy[i] *= drag;
+        } else {
+          vz[i] += gravity * dt;
+        }
+        px[i] += vx[i] * dt; py[i] += vy[i] * dt; pz[i] += vz[i] * dt;
+        if (pz[i] < 0) {
+          pz[i] = 0;
+          if (vz[i] < 0) {
+            // One impact: bounce and lose some horizontal speed.
+            vz[i] = -vz[i] * bounce;
+            vx[i] *= friction; vy[i] *= friction;
+          }
+          if (vz[i] < 4) vz[i] = 0; // settle instead of buzzing on the ground
+        }
+      }
+    },
+    draw(stage, { originX, originY, squash = 0.68, lift = 1 }) {
+      const elev = Math.asin(clamp(squash, 0.2, 1));
+      const sinE = Math.sin(elev), cosE = Math.cos(elev);
+      for (let i = 0; i < n; i++) {
+        const sx = Math.round(originX + px[i]);
+        const sy = Math.round(originY + py[i] * squash - pz[i] * lift);
+        const d = py[i] * cosE + pz[i] * sinE + 0.5; // a hair in front of the surface it left
+        // Blink out during the last 0.25 s instead of fading (keeps the palette crisp).
+        if (life[i] < 0.25 && ((life[i] * 20) | 0) & 1) continue;
+        stage.setPixel(sx, sy, col[i], d);
+        if (size === 2) { stage.setPixel(sx + 1, sy, col[i], d); stage.setPixel(sx, sy + 1, col[i], d); stage.setPixel(sx + 1, sy + 1, col[i], d); }
+      }
+    },
+    clear() { n = 0; },
+  };
+  return debris;
 }

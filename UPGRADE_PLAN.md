@@ -68,8 +68,12 @@ suite fails on orphaned entries.
 7. Review round 2: cached entities are picked lazily in `scene.pick()` (span lookup at query time)
    instead of writing ids every frame, so cached scenes without shadows cost the same as v0.1.1.
    Cached shadows cost about 2.4 µs per entity (`shadow: false` opts out). The legacy blit loops are
-   restored verbatim for sprites without metadata. The `scene` size limit was raised by 1.7 KiB for
-   these fixes (reason recorded in `bench/size-budget.json`). Size limits may only be raised that way.
+   restored verbatim for sprites without metadata. The `scene` size limit was raised for these fixes
+   (now baseline + 2.1 KiB including Phase 2; reason recorded in `bench/size-budget.json`). Size limits
+   may only be raised that way.
+8. Review round 3: lazy picking returns null outside the stage, verifies the cached winner against
+   `zBuf` (float32 comparison, so depth written by hooks/fx occludes correctly), resets on `resize()`,
+   and no longer assumes span runs are sorted (custom/deserialized sprites pick correctly).
 
 **Tests:** one regression test per bug (all fail on v0.1.1, pass after).
 

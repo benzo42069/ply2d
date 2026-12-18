@@ -106,6 +106,31 @@ describe("Phase 1 bug fixes", () => {
     });
   }
 
+  it("lazy picking: off-stage queries, depth written by hooks, and resize() never return hidden cached entities", () => {
+    const crate = makeCrate();
+    const cache = cacheFor(crate);
+    const s = createScene(64, 48, { background: 0 });
+    s.add({ id: "edge", volume: crate, cache, x: -30, y: 0 }); // sprite hangs off the left edge
+    s.render();
+    for (let y = 0; y < 48; y++) { expect(s.pick(-1, y)).toBeNull(); expect(s.pick(-3, y)).toBeNull(); }
+    expect(s.pick(1, 24) ?? s.pick(2, 24) ?? s.pick(0, 26)).not.toBeNull();
+    // A live entity forces depth-tested blits; a hook then stamps near depth (id 0) over a stripe.
+    s.add({ id: "live", volume: crate, x: 20, y: 0 });
+    s.add({ id: "mid", volume: crate, cache, x: 0, y: 0 });
+    let stripeHits = 0, visibleHits = 0;
+    // An fx/terrain hook stamps near depth (id 0) over a stripe before entities are drawn.
+    s.render({ onBeforeEntities: (st) => { for (let y = 20; y < 26; y++) for (let x = 24; x < 40; x++) { st.zBuf[y * 64 + x] = 1e6; st.buf32[y * 64 + x] = 0xff00ff00; } } });
+    for (let y = 0; y < 48; y++) for (let x = 0; x < 64; x++) {
+      const hit = s.pick(x, y);
+      if (x >= 24 && x < 40 && y >= 20 && y < 26) { if (hit) stripeHits++; }
+      else if (hit?.id === "mid") visibleHits++;
+    }
+    expect(stripeHits).toBe(0);
+    expect(visibleHits).toBeGreaterThan(10);
+    s.resize(80, 60);
+    for (let y = 0; y < 60; y++) for (let x = 0; x < 80; x++) expect(s.pick(x, y)).toBeNull();
+  });
+
   it("blitCachedSprite restores baked emissive flags and defaults to legacy id 0", () => {
     const tower = makeTower();
     const st = createStage(64, 64);

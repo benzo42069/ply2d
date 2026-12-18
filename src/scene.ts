@@ -73,7 +73,6 @@ function spanDepthAt(sp: SpanSprite, dx: number, dy: number): number | null {
   let off = 0;
   for (let r = 0; r < runCount; r++) {
     const ro = r * 3, len = runs[ro + 2], ry = runs[ro];
-    if (ry > dy) return null; // runs are emitted row by row, top to bottom
     if (ry === dy) {
       const k = dx - runs[ro + 1];
       if (k >= 0 && k < len) {
@@ -371,6 +370,8 @@ export function createScene(aw: number, ah: number, opts: SceneOptions = {}): Sc
       // A visible live pixel keeps its id; cached blits write id 0 wherever they win.
       if (hit) return byPickId.get(hit.partId) ?? null;
       if (cachedCount === 0) return null;
+      const ix0 = Math.floor(artX), iy0 = Math.floor(artY);
+      if (ix0 < 0 || iy0 < 0 || ix0 >= stage.aw || iy0 >= stage.ah) return null;
       // Resolve cached sprites lazily (zero per-frame cost): with live entities present the blit was
       // depth-tested, so the deepest-in-front solid sprite pixel won; otherwise the last drawn won.
       const ix = Math.floor(artX), iy = Math.floor(artY);
@@ -390,8 +391,12 @@ export function createScene(aw: number, ah: number, opts: SceneOptions = {}): Sc
           const d = cachedDraws[k];
           const dz = spanDepthAt(d.sp, ix - d.cx, iy - d.cy);
           if (dz === null) continue;
-          if (d.depth + dz > bestDepth) { bestDepth = d.depth + dz; best = spanInk ? null : d.entity; }
+          // Compare in float32 like the blit did against zBuf.
+          const z = Math.fround(d.depth + dz);
+          if (z > bestDepth) { bestDepth = z; best = spanInk ? null : d.entity; }
         }
+        // Anything else that wrote depth with id 0 (hooks, fx, terrain) may still cover the winner.
+        if (best && stage.zBuf[iy * stage.aw + ix] !== bestDepth) best = null;
       }
       return best && scene.get(best.id) === best ? best : null;
     },
@@ -495,6 +500,7 @@ export function createScene(aw: number, ah: number, opts: SceneOptions = {}): Sc
     resize(newAw, newAh) {
       if (newAw === stage.aw && newAh === stage.ah) return;
       stage = createStage(newAw, newAh);
+      cachedCount = 0;
     },
   };
   return scene;

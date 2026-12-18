@@ -11,18 +11,18 @@
   },
   "controller": {
     "baseline": 8194,
-    "limit": 9116,
-    "note": "+0.9 KiB over v0.1.1: Phase 1 reset/observer fixes, Phase 2 shading/ao options, Phase 3 postProcess, Phase 4 frames + wake-up subscription, Phase 5 headless onFrame mode (worker) and zero-copy present."
+    "limit": 9184,
+    "note": "+0.9 KiB over v0.1.1: Phase 1 reset/observer fixes, Phase 2 shading/ao options, Phase 3 postProcess, Phase 4 frames + wake-up subscription, Phase 5 headless onFrame mode (worker) and zero-copy present. Phase 6: dark-background shadow colours (bug fix, ~0.05-0.07 KiB)."
   },
   "index-all": {
     "baseline": 14044,
-    "limit": 15119,
-    "note": "+1.05 KiB over v0.1.1 for the whole root export: everything in core+cache and controller notes, plus renderStackFrame/DEFAULT_SHADING/FrameSource exports."
+    "limit": 15184,
+    "note": "+1.05 KiB over v0.1.1 for the whole root export: everything in core+cache and controller notes, plus renderStackFrame/DEFAULT_SHADING/FrameSource exports. Phase 6: dark-background shadow colours (bug fix, ~0.05-0.07 KiB)."
   },
   "scene": {
     "baseline": 7202,
-    "limit": 9352,
-    "note": "Phase 1 review: cached-entity shadows (bakeShadowPoints + bake cache) and lazy cached picking add ~1.5 KiB over v0.1.1. Phase 2: scene also bundles the core raster changes (~0.4 KiB). Limit = baseline + 2.1 KiB."
+    "limit": 9422,
+    "note": "Phase 1 review: cached-entity shadows (bakeShadowPoints + bake cache) and lazy cached picking add ~1.5 KiB over v0.1.1. Phase 2: scene also bundles the core raster changes (~0.4 KiB). Limit = baseline + 2.1 KiB. Phase 6: dark-background shadow colours (bug fix, ~0.05-0.07 KiB)."
   },
   "fx": {
     "baseline": 2060,
@@ -35,8 +35,8 @@
   },
   "react": {
     "baseline": 21042,
-    "limit": 25342,
-    "note": "Measured as initial load (lazy chunks excluded) since Phase 3. Growth over v0.1.1 (+2.9 KiB): SpriteScene bundles the scene fixes (+1.9), core changes (+0.6), lazy-loading glue for shading/ao/glow (+0.4). ply2d/shading and ply2d/post load on demand. Phase 4: frames prop + useFlipbook hook (+0.6 KiB); ply2d/anim loads lazily."
+    "limit": 25422,
+    "note": "Measured as initial load (lazy chunks excluded) since Phase 3. Growth over v0.1.1 (+2.9 KiB): SpriteScene bundles the scene fixes (+1.9), core changes (+0.6), lazy-loading glue for shading/ao/glow (+0.4). ply2d/shading and ply2d/post load on demand. Phase 4: frames prop + useFlipbook hook (+0.6 KiB); ply2d/anim loads lazily. Phase 6: dark-background shadow colours (bug fix, ~0.05-0.07 KiB)."
   },
   "importers": {
     "baseline": 20243,
@@ -64,5 +64,9 @@
   "worker": {
     "baseline": 9867,
     "limit": 11347
+  },
+  "worker-runtime": {
+    "baseline": 10532,
+    "limit": 12112
   }
 }

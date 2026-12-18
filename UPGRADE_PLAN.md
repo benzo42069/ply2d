@@ -18,7 +18,7 @@ Branch: `upgrade/engine-v0.2`. One commit (or a few) per phase. Each phase ends 
 1. **No silent visual changes.** With default options, every existing render must stay
    byte-identical. Enforced by golden-image tests added in Phase 0. New looks are opt-in.
 2. **Keep the core small.** The `ply2d` entry (renderer, controller, full index) has per-entry limits over v0.1.1 (planned +0.5 KiB; actual allowances: core renderer +0.8, core+cache +0.9,
-   controller +0.9, full index +1.05 KiB; reasons recorded in `bench/size-budget.json`). New features go in their own subpath exports (`ply2d/anim`, `ply2d/post`,
+   controller +0.97, full index +1.11 KiB; reasons recorded in `bench/size-budget.json`). New features go in their own subpath exports (`ply2d/anim`, `ply2d/post`,
    `ply2d/worker`, …). Size budgets are enforced by a script.
 3. **No performance regressions.** Every benchmark case that does the same work as v0.1.1 must
    stay within 5%, measured with the interleaved A/B mode (`npm run bench -- --ab <v0.1.1 checkout>`)
@@ -188,6 +188,14 @@ edits render identically to rebuilt volumes; debris deterministic and depth-test
   angles lazily with `defaultShadeVoxel`. Matches live renders on >99.9% of pixels (tested over three
   lights incl. a graded preset); 72 angles relight in 2.9 ms vs 16.7 ms to re-bake (5.9×), ~40 µs per
   visible angle. No baked AO in relit sprites (documented).
+
+Review follow-up: one frame in flight with only the newest state kept while the worker is busy (a slow
+glow frame can no longer queue seconds of stale frames; checked in Chrome); worker volumes dropped when the
+main-thread volume is garbage-collected (`FinalizationRegistry`) plus an LRU cap of 256; the worker
+self-wiring moved to `worker-entry.js` so `ply2d/worker-runtime` has no side effects (custom workers no
+longer get two runtimes); worker `error`/`messageerror` reported via `onError`; supplied workers still
+require OffscreenCanvas; `toDataURL` throws a clear error; relightable cache: declared `fixed` field,
+2^21-id guard, memory note.
 
 **Done when:** bench within budget; worker verified (unit through message boundary here, real Chrome in
 Phase 7).

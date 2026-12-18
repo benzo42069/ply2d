@@ -328,6 +328,8 @@ interface GeoSlot {
   nx: Float32Array; ny: Float32Array; nz: Float32Array;
   /** Per pixel material (0..3) | emissive << 2. */
   mat: Uint8Array;
+  /** Original colours, for pixels that are never re-shaded (outline ink, creases). */
+  fixed: Uint32Array;
   lightRev: number;
 }
 
@@ -365,6 +367,7 @@ export function createRelightableCache(vol: Volume, opts: RelightableCacheOption
   const geoShade = (_r: number, _g: number, _b: number, wnx: number, wny: number, wnz: number, m: number, e: number) => {
     if (gCount * 3 + 3 > gN.length) { const g2 = new Float32Array(gN.length * 2); g2.set(gN); gN = g2; }
     gN[gCount * 3] = wnx; gN[gCount * 3 + 1] = wny; gN[gCount * 3 + 2] = wnz;
+    if (gCount >= 0x200000) throw new RangeError("createRelightableCache: more than 2^21 shaded pixels in one angle");
     const id = gCount++;
     // id < 2^21 fits in 21 bits; top byte keeps alpha non-zero and carries the flags.
     return ((((0x80 | (m & 3) | (e << 2)) & 255) << 24) | (id & 0x1fffff)) >>> 0;
@@ -385,7 +388,7 @@ export function createRelightableCache(vol: Volume, opts: RelightableCacheOption
     colStage._dirtyAll = true;
     const base = bakeSpanSprite(colStage, anchorX, anchorY, 0);
     const n = base.px.length;
-    const slot: GeoSlot = { base, pal: new Int32Array(n), nx: new Float32Array(n), ny: new Float32Array(n), nz: new Float32Array(n), mat: new Uint8Array(n), lightRev: 0 };
+    const slot: GeoSlot = { base, pal: new Int32Array(n), nx: new Float32Array(n), ny: new Float32Array(n), nz: new Float32Array(n), mat: new Uint8Array(n), fixed: new Uint32Array(0), lightRev: 0 };
     let off = 0;
     for (let r = 0; r < base.runCount; r++) {
       const dy = base.runs[r * 3], dx = base.runs[r * 3 + 1], len = base.runs[r * 3 + 2];
@@ -402,12 +405,12 @@ export function createRelightableCache(vol: Volume, opts: RelightableCacheOption
       }
     }
     // Keep a private copy of the fixed colours; `base.px` is re-shaded in place.
-    (slot as GeoSlot & { fixed: Uint32Array }).fixed = Uint32Array.from(base.px);
+    slot.fixed = Uint32Array.from(base.px);
     return slot;
   };
   const shadeSlot = (slot: GeoSlot) => {
     const { base, pal, nx, ny, nz, mat } = slot;
-    const fixed = (slot as GeoSlot & { fixed: Uint32Array }).fixed;
+    const fixed = slot.fixed;
     const pr = vol.palRgb;
     for (let i = 0; i < pal.length; i++) {
       const p = pal[i];

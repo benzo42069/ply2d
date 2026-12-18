@@ -132,6 +132,15 @@ await scenario("worker renderer (OffscreenCanvas)", "/tests/e2e/worker.html", as
   await sleep(250);
   const s2 = await pixelStats(c, "worker-dragged");
   check(s2.hash !== s1.hash, "drag on the main thread re-renders in the worker");
+  // Backpressure: a deliberately slow frame (huge glow) must not build a queue of stale frames.
+  await page.evaluate(() => window.__stack.update({ glow: { radius: 64, passes: 4 }, autoSpin: 2 }));
+  await sleep(1500);
+  await page.evaluate(() => window.__stack.update({ autoSpin: 0, glow: { radius: 4 } }));
+  await sleep(150);
+  const before = await page.evaluate(() => window.__e2e.rendered);
+  await sleep(1000);
+  const after = await page.evaluate(() => window.__e2e.rendered);
+  check(after - before <= 3, `no stale frame backlog after stopping (${after - before} renders in the next second)`);
   await page.evaluate(() => window.__edit());
   await sleep(250);
   const s3 = await pixelStats(c, "worker-edited");

@@ -14,8 +14,9 @@ export interface WorkerRuntime {
 }
 
 /**
- * Message handler used inside the worker (exported so it can be driven directly in tests or hosted
- * in a custom worker). `post` sends replies to the main thread.
+ * Message handler used inside the worker. Importing this module has no side effects, so a custom
+ * worker can host it: `const rt = createWorkerRuntime((m) => postMessage(m)); onmessage = (e) => rt.handle(e.data);`
+ * (ply2d's own `worker-entry.js` does exactly that). `post` sends replies to the main thread.
  */
 export function createWorkerRuntime(post: (m: FromWorker) => void): WorkerRuntime {
   let canvas: OffscreenCanvas | null = null;
@@ -28,8 +29,8 @@ export function createWorkerRuntime(post: (m: FromWorker) => void): WorkerRuntim
   let img: ImageData | null = null;
 
   const render = (id: number, size: [number, number], scale: number, state: Parameters<typeof renderStackFrame>[2], seq: number) => {
-    if (!canvas || !ctx) return;
     const t0 = performance.now();
+    if (!canvas || !ctx) { post({ type: "rendered", seq, ms: 0 }); return; } // always acknowledge
     const [aw, ah] = size;
     if (!stage || stage.aw !== aw || stage.ah !== ah) {
       stage = createStage(aw, ah);
@@ -84,12 +85,4 @@ export function createWorkerRuntime(post: (m: FromWorker) => void): WorkerRuntim
       }
     },
   };
-}
-
-// When loaded as a worker, wire the runtime to the worker's message channel.
-declare const WorkerGlobalScope: unknown;
-const g = globalThis as unknown as { postMessage?: (m: unknown) => void; addEventListener?: (t: string, f: (e: MessageEvent) => void) => void };
-if (typeof WorkerGlobalScope !== "undefined" && typeof g.postMessage === "function" && g.addEventListener) {
-  const rt = createWorkerRuntime((m) => g.postMessage!(m));
-  g.addEventListener("message", (e: MessageEvent) => rt.handle(e.data as ToWorker));
 }

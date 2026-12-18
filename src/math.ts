@@ -137,10 +137,8 @@ export function mulVec3(m: Mat3, x: number, y: number, z: number): Vec3 {
  * keep their existing defaults.
  */
 export function darkBackgroundShadows(bg: number): [near: number, far: number] | null {
-  if ((bg >>> 24) !== 255) return null;
   const r = bg & 255, g = (bg >>> 8) & 255, b = (bg >>> 16) & 255;
-  if (0.299 * r + 0.587 * g + 0.114 * b >= 110) return null;
-  const tone = (k: number, cool: number) =>
-    ((255 << 24) | (Math.round(Math.min(255, b * k + cool)) << 16) | (Math.round(g * k) << 8) | Math.round(r * k)) >>> 0;
-  return [tone(0.55, 2), tone(0.74, 2)];
+  if (bg >>> 24 !== 255 || r * 0.299 + g * 0.587 + b * 0.114 >= 110) return null;
+  const tone = (k: number) => packRgba(r * k, g * k, b * k + 2);
+  return [tone(0.55), tone(0.74)];
 }

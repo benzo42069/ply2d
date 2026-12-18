@@ -47,7 +47,7 @@ describe("createRelightableCache", () => {
 
 import { createWorkerSpriteStack } from "../src/worker.js";
 import { createWorkerRuntime } from "../src/worker-runtime.js";
-import { createSpriteStack } from "../src/index.js";
+import { createSpriteStack, createVolume } from "../src/index.js";
 import { editVolume } from "../src/edit.js";
 import { vi } from "vitest";
 
@@ -61,6 +61,7 @@ describe("createWorkerSpriteStack (ply2d/worker)", () => {
     try {
       const posted: string[] = [];
       let runtime: ReturnType<typeof createWorkerRuntime> | null = null;
+      const listeners: Array<(e: { data: unknown }) => void> = [];
       const fakeWorker = {
         postMessage(m: { type: string }) {
           posted.push(m.type);
@@ -68,9 +69,10 @@ describe("createWorkerSpriteStack (ply2d/worker)", () => {
           const msg = m.type === "init" ? m : structuredClone(m);
           runtime!.handle(msg as Parameters<typeof runtime.handle>[0]);
         },
-        addEventListener() {}, terminate: vi.fn(),
+        addEventListener(type: string, f: (e: { data: unknown }) => void) { if (type === "message") listeners.push(f); },
+        terminate: vi.fn(),
       };
-      runtime = createWorkerRuntime(() => {});
+      runtime = createWorkerRuntime((m) => listeners.forEach((f) => f({ data: structuredClone(m) })));
       const canvas = document.createElement("canvas") as HTMLCanvasElement & { transferControlToOffscreen: () => unknown };
       canvas.transferControlToOffscreen = () => new FakeOffscreen();
       const car = makeCar();
@@ -92,6 +94,57 @@ describe("createWorkerSpriteStack (ply2d/worker)", () => {
       stack.destroy();
       expect(fakeWorker.terminate).toHaveBeenCalled();
       main.destroy();
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it("keeps at most one frame in flight and sends only the newest state when the worker catches up", () => {
+    class FakeOffscreen { width = 0; height = 0; getContext() { return null; } }
+    vi.stubGlobal("OffscreenCanvas", FakeOffscreen);
+    try {
+      const frames: Array<{ seq: number; state: { yaw: number } }> = [];
+      let reply: ((e: { data: unknown }) => void) | null = null;
+      const slowWorker = {
+        postMessage(m: { type: string; seq: number; state: { yaw: number } }) { if (m.type === "frame") frames.push(m); },
+        addEventListener(type: string, f: (e: { data: unknown }) => void) { if (type === "message") reply = f; },
+        terminate() {},
+      };
+      const canvas = document.createElement("canvas") as HTMLCanvasElement & { transferControlToOffscreen: () => unknown };
+      canvas.transferControlToOffscreen = () => new FakeOffscreen();
+      const stack = createWorkerSpriteStack(canvas, { volume: makeCar(), worker: slowWorker as unknown as Worker, pauseOffscreen: false });
+      for (let i = 1; i <= 50; i++) stack.setPose({ yaw: i * 0.1 }); // worker busy: nothing more is sent
+      expect(frames.length).toBe(1);
+      reply!({ data: { type: "rendered", seq: frames[0].seq, ms: 50 } });
+      expect(frames.length).toBe(2);
+      expect(frames[1].state.yaw).toBeCloseTo(5); // the newest pose, not the 49 stale ones
+      stack.destroy();
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it("drops worker-side volumes beyond the LRU cap", () => {
+    class FakeOffscreen { width = 0; height = 0; getContext() { return null; } }
+    vi.stubGlobal("OffscreenCanvas", FakeOffscreen);
+    try {
+      const sent: Array<{ type: string; id?: number; seq?: number }> = [];
+      let reply: ((e: { data: unknown }) => void) | null = null;
+      const w = {
+        postMessage(m: { type: string; id?: number; seq?: number }) { sent.push(m); if (m.type === "frame") queueMicrotask(() => reply!({ data: { type: "rendered", seq: m.seq, ms: 0 } })); },
+        addEventListener(type: string, f: (e: { data: unknown }) => void) { if (type === "message") reply = f; },
+        terminate() {},
+      };
+      const canvas = document.createElement("canvas") as HTMLCanvasElement & { transferControlToOffscreen: () => unknown };
+      canvas.transferControlToOffscreen = () => new FakeOffscreen();
+      const tiny = () => createVolume(2, 2, 2).set(0, 0, 0, [9, 9, 9]).build();
+      const stack = createWorkerSpriteStack(canvas, { volume: tiny(), worker: w as unknown as Worker, pauseOffscreen: false });
+      for (let i = 0; i < 300; i++) stack.setVolume(tiny());
+      const uploads = sent.filter((m) => m.type === "volume").length;
+      const drops = sent.filter((m) => m.type === "drop").length;
+      expect(uploads).toBe(301);
+      expect(uploads - drops).toBeLessThanOrEqual(256);
+      stack.destroy();
     } finally {
       vi.unstubAllGlobals();
     }

@@ -1,6 +1,6 @@
 {
   "name": "ply2d",
-  "version": "0.1.1",
+  "version": "0.2.0",
   "description": "Zero-WebGL 2.5D pixel-art engine (6.9 KiB gzip), model importers, and React components for games and the web.",
   "type": "module",
   "license": "MIT",
@@ -47,6 +47,7 @@
     "style.css",
     "style.css.d.ts",
     "README.md",
+    "CHANGELOG.md",
     "LICENSE"
   ],
   "types": "./dist/index.d.ts",

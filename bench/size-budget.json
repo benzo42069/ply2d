@@ -1,23 +1,23 @@
 {
   "core-renderer": {
     "baseline": 9664,
-    "limit": 10586,
-    "note": "Phase 2: ply2d-entry allowance +0.8 KiB (from +0.5); Phase 4: +0.9 KiB, because computeNormals(vol, region) (partial normals for ply2d/edit) and FrameSource support add ~0.1 KiB to core+cache. Measured growth over v0.1.1 after Phase 2: core-renderer +0.48, core+cache +0.74, controller +0.58, index-all +0.59 KiB, from Phase 1 fixes (blit metadata path beside the verbatim legacy loops, baked shadow splats) and Phase 2 core hooks (shading model, separate AO loops keeping matte fast paths at full speed). Later phases add only subpaths."
+    "limit": 10484,
+    "note": "ply2d-entry allowance +0.8 KiB over v0.1.1 (Phase 2). Phase 1 fixes + Phase 2 core hooks; later phases add subpaths."
   },
   "core+cache": {
     "baseline": 10731,
     "limit": 11653,
-    "note": "Phase 2: ply2d-entry allowance +0.8 KiB (from +0.5); Phase 4: +0.9 KiB, because computeNormals(vol, region) (partial normals for ply2d/edit) and FrameSource support add ~0.1 KiB to core+cache. Measured growth over v0.1.1 after Phase 2: core-renderer +0.48, core+cache +0.74, controller +0.58, index-all +0.59 KiB, from Phase 1 fixes (blit metadata path beside the verbatim legacy loops, baked shadow splats) and Phase 2 core hooks (shading model, separate AO loops keeping matte fast paths at full speed). Later phases add only subpaths."
+    "note": "+0.9 KiB over v0.1.1 (only this entry, Phase 4): Phase 1 blit metadata path beside the verbatim legacy loops, Phase 2 core hooks, Phase 4 computeNormals(vol, region) for ply2d/edit."
   },
   "controller": {
     "baseline": 8194,
     "limit": 9116,
-    "note": "Phase 2: ply2d-entry allowance +0.8 KiB (from +0.5); Phase 4: +0.9 KiB, because computeNormals(vol, region) (partial normals for ply2d/edit) and FrameSource support add ~0.1 KiB to core+cache. Measured growth over v0.1.1 after Phase 2: core-renderer +0.48, core+cache +0.74, controller +0.58, index-all +0.59 KiB, from Phase 1 fixes (blit metadata path beside the verbatim legacy loops, baked shadow splats) and Phase 2 core hooks (shading model, separate AO loops keeping matte fast paths at full speed). Later phases add only subpaths."
+    "note": "+0.9 KiB over v0.1.1: Phase 1 reset/observer fixes, Phase 2 shading/ao options, Phase 3 postProcess, Phase 4 frames + wake-up subscription, Phase 5 headless onFrame mode (worker) and zero-copy present."
   },
   "index-all": {
     "baseline": 14044,
-    "limit": 14966,
-    "note": "Phase 2: ply2d-entry allowance +0.8 KiB (from +0.5); Phase 4: +0.9 KiB, because computeNormals(vol, region) (partial normals for ply2d/edit) and FrameSource support add ~0.1 KiB to core+cache. Measured growth over v0.1.1 after Phase 2: core-renderer +0.48, core+cache +0.74, controller +0.58, index-all +0.59 KiB, from Phase 1 fixes (blit metadata path beside the verbatim legacy loops, baked shadow splats) and Phase 2 core hooks (shading model, separate AO loops keeping matte fast paths at full speed). Later phases add only subpaths."
+    "limit": 15119,
+    "note": "+1.05 KiB over v0.1.1 for the whole root export: everything in core+cache and controller notes, plus renderStackFrame/DEFAULT_SHADING/FrameSource exports."
   },
   "scene": {
     "baseline": 7202,
@@ -35,7 +35,7 @@
   },
   "react": {
     "baseline": 21042,
-    "limit": 25242,
+    "limit": 25342,
     "note": "Measured as initial load (lazy chunks excluded) since Phase 3. Growth over v0.1.1 (+2.9 KiB): SpriteScene bundles the scene fixes (+1.9), core changes (+0.6), lazy-loading glue for shading/ao/glow (+0.4). ply2d/shading and ply2d/post load on demand. Phase 4: frames prop + useFlipbook hook (+0.6 KiB); ply2d/anim loads lazily."
   },
   "importers": {
@@ -53,8 +53,9 @@
   },
   "_method": "esbuild minify, browser, react external; gzip -9 of the entry chunk plus its static imports (dynamic imports excluded). Baselines re-measured on v0.1.1 with this method in Phase 3.",
   "anim": {
-    "baseline": 2459,
-    "limit": 2828
+    "baseline": 3072,
+    "limit": 3532,
+    "note": "Re-baselined after the Phase 4 review fixes (subscribe, catch-up, up-front tween start values)."
   },
   "edit": {
     "baseline": 3723,

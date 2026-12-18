@@ -223,6 +223,9 @@ function useLazyModule<T>(needed: boolean, current: () => T | null, load: () => 
   return mod;
 }
 
+// Clip each flipbook was created with, so the hook's clip effect skips its first run.
+const createdWith = new WeakMap<object, string | null>();
+
 /** Result of `useFlipbook`. */
 export interface UseFlipbookResult {
   /** The flipbook once frames are loaded (pass it to `<SpriteStack frames>`). */
@@ -257,6 +260,7 @@ export function useFlipbook(
         if (ac.signal.aborted) return;
         const hasClip = !!clip && data.clips.some((c) => c.name === clip);
         const fb = anim.createFlipbook({ ...data, clip: hasClip ? clip! : undefined, autoplay, speed });
+        createdWith.set(fb, hasClip ? clip! : null);
         setState({ flipbook: fb, status: "ready", error: null });
       })
       .catch((err: unknown) => {
@@ -268,7 +272,10 @@ export function useFlipbook(
   const fb = state.flipbook;
   useEffect(() => {
     if (!fb || options.clip === undefined) return;
-    if (options.clip === null || fb.clips.some((c) => c.name === options.clip)) fb.play(options.clip);
+    // The flipbook was just created with this clip (honouring `autoplay`); don't start it again here.
+    if (createdWith.get(fb) === options.clip) { createdWith.delete(fb); return; }
+    createdWith.delete(fb);
+    if (options.clip === null || fb.clips.some((c) => c.name === options.clip)) fb.play(options.clip, { restart: true });
   }, [fb, options.clip]);
   useEffect(() => { if (fb && options.speed !== undefined) fb.speed = options.speed; }, [fb, options.speed]);
   return state;

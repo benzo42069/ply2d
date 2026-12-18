@@ -310,6 +310,12 @@ export function decodeAtlasPart(atlasImages: AtlasImages, rigMeta: RigAtlasMeta,
   });
 }
 
+function countVoxels(ids: ArrayLike<number>): number {
+  let n = 0;
+  for (let i = 0; i < ids.length; i++) if (ids[i]) n++;
+  return n;
+}
+
 /** Inclusive voxel-space box used for partial updates (clamped to the volume). */
 export interface VoxelRegion { x0: number; y0: number; z0: number; x1: number; y1: number; z1: number }
 
@@ -683,7 +689,8 @@ export function encodeStrip(
       slices: h,
       pivot: [vol.pivot[0], vol.pivot[1], vol.pivot[2]],
       offset: [vol.offset[0], vol.offset[1], vol.offset[2]],
-      voxels: vol.occCount,
+      // occCount is the id range; after edits (ply2d/edit) ids can be free, so count real voxels.
+      voxels: vol.version ? countVoxels(vol.voxId) : vol.occCount,
       colors: vol.palCount,
     },
   };

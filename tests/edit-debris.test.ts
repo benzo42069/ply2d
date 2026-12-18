@@ -4,7 +4,7 @@ import { computeAO } from "../src/shading.js";
 import { createDebris } from "../src/fx.js";
 import { createFlipbook } from "../src/anim.js";
 import { createScene } from "../src/scene.js";
-import { createSpriteStack, createStage, createVolume, MAT_CHROME, packRgba, rotZXY } from "../src/index.js";
+import { createSpriteStack, createStage, createVolume, encodeStrip, MAT_CHROME, packRgba, rotZXY } from "../src/index.js";
 import type { Volume } from "../src/index.js";
 import { makeCar, makeHouse, renderVolume } from "./fixtures.js";
 
@@ -57,6 +57,24 @@ describe("editVolume (ply2d/edit)", () => {
     expect(Array.from(renderVolume(v, { size: 48 }).buf32)).toEqual(Array.from(renderVolume(rebuild(v, false), { size: 48 }).buf32));
   });
 
+  it("free ids survive across editors, spec/emissive flags clear when those voxels go, manifest counts real voxels", () => {
+    const v = createVolume(6, 6, 4).fillBox(0, 0, 0, 5, 5, 1, [90, 90, 90]).fillBox(2, 2, 2, 2, 2, 2, [250, 250, 250], MAT_CHROME, true).build({ normals: true });
+    expect(v.hasSpec && v.hasEmi).toBe(true);
+    const occ0 = v.occCount;
+    const e1 = editVolume(v);
+    e1.remove(2, 2, 2); e1.remove(0, 0, 0);
+    e1.commit();
+    expect(v.hasSpec).toBe(false);
+    expect(v.hasEmi).toBe(false);
+    const e2 = editVolume(v); // a new editor reuses the ids freed by the first
+    e2.set(5, 5, 3, [10, 10, 10]); e2.set(4, 5, 3, [10, 10, 10]);
+    e2.commit();
+    expect(v.occCount).toBe(occ0);
+    let real = 0;
+    for (const id of v.voxId) if (id) real++;
+    expect(encodeStrip(v).manifest.voxels).toBe(real);
+  });
+
   it("scenes re-bake cached-entity shadows after an edit (volume.version)", () => {
     const car = makeCar();
     const scene = createScene(96, 80, { background: 0 });
@@ -99,6 +117,21 @@ describe("createDebris (ply2d/fx)", () => {
     expect(a.d.count).toBe(0);
   });
 
+  it("motion is frame-rate independent (30 vs 240 fps land within a voxel or two)", () => {
+    const end = (fps: number) => {
+      const d = createDebris({ life: 10, seed: 1 });
+      d.spawn(0, 0, 10, 40, 10, 20, packRgba(255, 255, 255));
+      for (let i = 0; i < fps * 3; i++) d.update(1 / fps);
+      const st = createStage(400, 200); st.clear(0);
+      d.draw(st, { originX: 100, originY: 100 });
+      for (let k = 0; k < st.buf32.length; k++) if (st.buf32[k]) return [k % 400, (k / 400) | 0];
+      return [-1, -1];
+    };
+    const [x30, y30] = end(30), [x240, y240] = end(240);
+    expect(Math.abs(x30 - x240)).toBeLessThanOrEqual(3);
+    expect(Math.abs(y30 - y240)).toBeLessThanOrEqual(2);
+  });
+
   it("draws depth-tested: particles behind a nearer surface are hidden", () => {
     const d = createDebris({ life: 10 });
     d.spawn(0, -20, 0, 0, 0, 0, packRgba(255, 0, 0));
@@ -136,6 +169,32 @@ describe("frames in controller and scene", () => {
       for (let k = 0; k < 6; k++) { const q = queue; queue = []; q.forEach((cb) => cb((t += 20))); }
       expect(fb.frame).toBe(frozen);
       ctrl.destroy();
+    } finally {
+      [g.requestAnimationFrame, g.cancelAnimationFrame] = saved;
+    }
+  });
+
+  it("the controller wakes up again when an idle flipbook is played from outside", () => {
+    let queue: FrameRequestCallback[] = [];
+    const g = globalThis as unknown as { requestAnimationFrame: unknown; cancelAnimationFrame: unknown };
+    const saved = [g.requestAnimationFrame, g.cancelAnimationFrame];
+    g.requestAnimationFrame = (cb: FrameRequestCallback) => { queue.push(cb); return queue.length; };
+    g.cancelAnimationFrame = () => {};
+    try {
+      const fb = createFlipbook({ frames: [makeCar(), makeHouse(), makeCar()], durations: 30, clips: [{ name: "once", from: 0, to: 1, repeat: 1 }, { name: "loop", from: 1, to: 2 }], clip: "once" });
+      const ctrl = createSpriteStack(document.createElement("canvas"), { frames: fb, pauseOffscreen: false });
+      let t = 0;
+      for (let k = 0; k < 20 && queue.length; k++) { const q = queue; queue = []; q.forEach((cb) => cb((t += 20))); }
+      expect(fb.playing).toBe(false);
+      expect(queue.length).toBe(0); // loop went idle
+      fb.play("loop");
+      expect(queue.length).toBeGreaterThan(0); // subscription rescheduled the loop
+      for (let k = 0; k < 3; k++) { const q = queue; queue = []; q.forEach((cb) => cb((t += 20))); }
+      expect(fb.frame).toBe(2);
+      ctrl.destroy();
+      queue = []; // drop frames requested before destroy (the stubbed cancelAnimationFrame is a no-op)
+      fb.play("once", { restart: true });
+      expect(queue.length).toBe(0); // unsubscribed on destroy
     } finally {
       [g.requestAnimationFrame, g.cancelAnimationFrame] = saved;
     }

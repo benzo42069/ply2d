@@ -31,7 +31,8 @@ describe("createFlipbook", () => {
     expect(run("rev", 4)).toEqual([3, 2, 1, 3, 2]);
     expect(run("ppr", 5)).toEqual([2, 1, 0, 1, 2, 1]);
     const pp = run("pp", 14);
-    expect(pp.slice(0, 13)).toEqual([2, 3, 4, 5, 4, 3, 2, 3, 4, 5, 4, 3, 3]);
+    // two ping-pong passes, then it comes to rest back on its first frame
+    expect(pp.slice(0, 14)).toEqual([2, 3, 4, 5, 4, 3, 2, 3, 4, 5, 4, 3, 2, 2]);
     expect(fb.playing).toBe(false);
     expect(onEnd).toHaveBeenCalledTimes(1);
     expect(onEnd).toHaveBeenCalledWith("pp", fb);
@@ -54,6 +55,58 @@ describe("createFlipbook", () => {
     fb.play();
     expect(() => fb.update(1e7)).not.toThrow();
     expect(() => createFlipbook({ frames: [] })).toThrow(RangeError);
+    expect(() => createFlipbook({ frames: vols(2), speed: Number.NaN })).toThrow(RangeError);
+    expect(() => { fb.speed = -1; }).toThrow(RangeError);
+  });
+
+  it("a huge dt catches up in bounded work, firing callbacks for at most one cycle; finite clips finish", () => {
+    let calls = 0;
+    const fb = createFlipbook({ frames: vols(4), durations: 100, onFrame: () => calls++ });
+    fb.update(1e6);
+    expect(calls).toBeLessThanOrEqual(4);
+    calls = 0;
+    for (let i = 0; i < 5; i++) fb.update(1 / 60);
+    expect(calls).toBeLessThanOrEqual(1);
+    // phase is preserved: 1e6 s is a whole number of 0.4 s cycles
+    const ref = createFlipbook({ frames: vols(4), durations: 100 });
+    ref.update(0.25);
+    const big = createFlipbook({ frames: vols(4), durations: 100 });
+    big.update(400 + 0.25);
+    expect(big.frame).toBe(ref.frame);
+
+    const onEnd = vi.fn();
+    const once = createFlipbook({ frames: vols(4), durations: 100, clips: [{ name: "hit", from: 0, to: 3, repeat: 2 }], clip: "hit", onEnd });
+    once.update(1e6);
+    expect(once.playing).toBe(false);
+    expect(once.frame).toBe(3);
+    expect(onEnd).toHaveBeenCalledTimes(1);
+  });
+
+  it("seek outside the clip continues from there; play(sameClip) while paused resumes; notifications fire", () => {
+    const fb = createFlipbook({ frames: vols(6), durations: 100, clips: [{ name: "a", from: 0, to: 2 }], clip: "a", autoplay: false });
+    const note = vi.fn();
+    const off = fb.subscribe!(note);
+    expect(fb.playing).toBe(false);
+    fb.update(0.15);
+    expect(fb.frame).toBe(0); // autoplay:false with a clip stays paused
+    fb.play("a"); // resume, not restart
+    expect(note).toHaveBeenCalledTimes(1);
+    fb.update(0.15);
+    expect(fb.frame).toBe(1);
+    fb.pause();
+    fb.play("a");
+    expect(fb.frame).toBe(1);
+    fb.seek(4);
+    expect(fb.clip).toBeNull();
+    fb.play();
+    fb.update(0.1);
+    expect(fb.frame).toBe(5);
+    expect(note.mock.calls.length).toBeGreaterThanOrEqual(4);
+    off();
+    fb.pause();
+    const n = note.mock.calls.length;
+    fb.play();
+    expect(note.mock.calls.length).toBe(n);
   });
 });
 
@@ -108,6 +161,27 @@ describe("createTimeline", () => {
     expect(y.v).toBeCloseTo(0.75);
     yo.update(1);
     expect(y.v).toBeCloseTo(0.25);
+  });
+
+  it("overlapping tweens are deterministic under any dt slicing (start values resolved up front)", () => {
+    const run = (stepDt: number) => {
+      const o = { x: 0 };
+      const tl = createTimeline().to(o, { x: 10 }, { duration: 1, ease: "linear" }).to(o, { x: 20 }, { duration: 1, ease: "linear", at: "-=0.5" });
+      for (let t = 0; t < 0.9 - 1e-9; t += stepDt) tl.update(stepDt);
+      tl.seek(1.0);
+      return o.x;
+    };
+    // second tween starts at 0.5 from 5 (the first tween's value then); at 1.0 it is halfway: 12.5
+    for (const dt of [0.25, 0.3, 0.9, 0.01]) expect(run(dt), `dt=${dt}`).toBeCloseTo(12.5, 9);
+  });
+
+  it("a call() that pauses stops the timeline exactly at its time", () => {
+    const o = { x: 0 };
+    let tl!: ReturnType<typeof createTimeline>;
+    tl = createTimeline().to(o, { x: 2 }, { duration: 2, ease: "linear" }).call(() => tl.pause(), 1);
+    tl.update(1.5);
+    expect(tl.time).toBeCloseTo(1, 9);
+    expect(o.x).toBeCloseTo(1, 9);
   });
 
   it("looping resets later tweens' properties to their start values", () => {

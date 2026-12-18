@@ -62,7 +62,7 @@ async function readAseprite(bytes: Uint8Array, lastFrame: number): Promise<AseFi
   const width = dv.getUint16(8, true);
   const height = dv.getUint16(10, true);
   const colorDepth = dv.getUint16(12, true);
-  const headerSpeed = dv.getUint16(16, true);
+  const headerSpeed = dv.getUint16(18, true); // WORD speed (deprecated) after the DWORD flags at 14
   const transparentIndex = bytes[28];
   if (lastFrame < 0 || lastFrame >= frameCount) {
     throw new RangeError(`Aseprite frame ${lastFrame} out of range (file has ${frameCount} frame(s))`);

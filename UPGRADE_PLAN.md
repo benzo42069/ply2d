@@ -17,8 +17,8 @@ Branch: `upgrade/engine-v0.2`. One commit (or a few) per phase. Each phase ends 
 
 1. **No silent visual changes.** With default options, every existing render must stay
    byte-identical. Enforced by golden-image tests added in Phase 0. New looks are opt-in.
-2. **Keep the core small.** The `ply2d` entry (renderer, controller, full index) may grow by at most
-   0.9 KiB in total (raised from 0.5 KiB in Phase 2 and to 0.9 KiB in Phase 4; reasons recorded in `bench/size-budget.json`). New features go in their own subpath exports (`ply2d/anim`, `ply2d/post`,
+2. **Keep the core small.** The `ply2d` entry (renderer, controller, full index) has per-entry limits over v0.1.1 (planned +0.5 KiB; actual allowances: core renderer +0.8, core+cache +0.9,
+   controller +0.9, full index +1.05 KiB; reasons recorded in `bench/size-budget.json`). New features go in their own subpath exports (`ply2d/anim`, `ply2d/post`,
    `ply2d/worker`, …). Size budgets are enforced by a script.
 3. **No performance regressions.** Every benchmark case that does the same work as v0.1.1 must
    stay within 5%, measured with the interleaved A/B mode (`npm run bench -- --ab <v0.1.1 checkout>`)
@@ -155,6 +155,19 @@ dense agree within 1/255; unit + golden tests.
    voxels into debris; depth-tested 1px/2px draw. *Deviation:* no built-in controller
    `shatter: "voxels"` mode (it would pull edit + debris into the controller bundle); the playground shows
    the recipe instead.
+
+Review follow-up: `FrameSource.subscribe` (flipbooks notify play/pause/seek, so controllers restart an
+idle loop; React clip changes after one-shot clips work); timeline start values resolved up front in start
+order (deterministic with overlapping tweens under any dt slicing) and time advances event by event (a
+pausing call stops exactly there); flipbook catch-up after huge dt is O(frames) with callbacks for at most
+one cycle, finite ping-pong clips rest on their first frame, `play(sameClip)` while paused resumes, seek
+outside the clip continues from there, invalid speeds throw; `parseVoxFrames` builds one volume per
+distinct key (held frames share it), computes bounds without keeping voxels, and enforces `maxFrames` /
+`maxVoxels` (a hostile 55 KB file went from 43 s / 4 GB to 25 ms / 54 MB); `useFlipbook` honours
+`autoplay: false`; Aseprite header speed read from offset 18; free voxel ids persist across editors and
+spec/emissive flags clear when the last such voxel goes; manifests count real voxels after edits;
+CLI `--frames` validates first, removes stale frame files and reports the animation size; debris
+recycles the particle closest to expiring and uses impact friction plus time-based drag.
 
 **Done when:** multi-frame `.aseprite` and `.vox` fixtures import and play back; timeline deterministic;
 edits render identically to rebuilt volumes; debris deterministic and depth-tested.

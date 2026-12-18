@@ -185,6 +185,12 @@ async function main() {
   }
 
   if (cmd === "convert") {
+    if (flags.frames) {
+      // Validate before writing anything.
+      const ext = path.extname(absIn).toLowerCase();
+      if (ext !== ".ase" && ext !== ".aseprite" && ext !== ".vox") throw new Error("--frames needs an animated .aseprite/.ase or .vox input");
+      if (flags.frame !== undefined) throw new Error("--frames exports every frame; drop --frame");
+    }
     const outDir = path.resolve(typeof flags.out === "string" && flags.out ? flags.out : ".");
     fs.mkdirSync(outDir, { recursive: true });
     const wantNormals = flags.normals !== false;
@@ -217,11 +223,12 @@ async function main() {
       if (ext === ".ase" || ext === ".aseprite") {
         const a = await parseAsepriteFrames(inBytes, { name: vol.name, normals: wantNormals });
         anim = { frames: a.frames, durations: a.durations, clips: a.tags.map((t) => ({ name: t.name, from: t.from, to: t.to, direction: t.direction, repeat: t.repeat })) };
-      } else if (ext === ".vox") {
-        anim = { frames: parseVoxFrames(inBytes, { name: vol.name, normals: wantNormals }).frames };
       } else {
-        throw new Error("--frames needs an animated .aseprite/.ase or .vox input");
+        anim = { frames: parseVoxFrames(inBytes, { name: vol.name, normals: wantNormals }).frames };
       }
+      // Remove frame files left by an earlier export of the same model.
+      const stale = new RegExp(`^${vol.name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}_f\\d+_(slices|normals|materials|emissive)\\.png$`);
+      for (const f of fs.readdirSync(outDir)) if (stale.test(f)) fs.rmSync(path.join(outDir, f), { force: true });
       const frameFiles: NonNullable<SpriteStackManifest["frames"]>["files"] = [];
       for (let i = 0; i < anim.frames.length; i++) {
         const fe = encodeStrip(anim.frames[i], { normals: wantNormals, materials: true, emissive: true });
@@ -248,7 +255,8 @@ async function main() {
     const manifestName = `${vol.name}.stack.json`;
     fs.writeFileSync(path.join(outDir, manifestName), JSON.stringify(encoded.manifest, null, 2) + "\n");
     const colorUnit = vol.palCount === 1 ? "color" : "colors";
-    process.stdout.write(`wrote ${manifestName} (${vol.w}x${vol.l}x${vol.h}, ${vol.occCount} voxels, ${vol.palCount} ${colorUnit})\n`);
+    const [mw, ml, mh] = encoded.manifest.size;
+    process.stdout.write(`wrote ${manifestName} (${mw}x${ml}x${mh}, ${encoded.manifest.voxels} voxels, ${vol.palCount} ${colorUnit})\n`);
     return;
   }
 

@@ -453,6 +453,18 @@ export function createSpriteStack(canvas: HTMLCanvasElement, initial: SpriteStac
     if (needsLoop()) rafId = globalThis.requestAnimationFrame(tick);
   };
 
+  // Restart the render loop when the frame source changes outside the loop (play/seek after it idled).
+  let unsubFrames: (() => void) | null = null;
+  let subscribed: FrameSource | null = null;
+  const syncFrames = () => {
+    const f = opts.frames ?? null;
+    if (f === subscribed) return;
+    unsubFrames?.();
+    unsubFrames = null;
+    subscribed = f;
+    if (f && f.subscribe) unsubFrames = f.subscribe(() => { if (destroyed) return; dirty = true; schedule(); });
+  };
+
   let ownedTabIndex = false;
   const addedCanvasClass = !canvas.classList.contains("ply2d-canvas");
   if (addedCanvasClass) canvas.classList.add("ply2d-canvas");
@@ -579,6 +591,7 @@ export function createSpriteStack(canvas: HTMLCanvasElement, initial: SpriteStac
   syncObserver();
 
   syncDataAttrs();
+  syncFrames();
   render();
   schedule();
 
@@ -609,6 +622,7 @@ export function createSpriteStack(canvas: HTMLCanvasElement, initial: SpriteStac
       if (next.roll !== undefined) { roll = next.roll; emittedRoll = roll; }
       if (next.lightDir) lightDir = [...next.lightDir];
       if (next.pauseOffscreen !== undefined) syncObserver();
+      if (next.frames !== undefined) syncFrames();
       syncDataAttrs();
       dirty = true;
       render();
@@ -639,6 +653,8 @@ export function createSpriteStack(canvas: HTMLCanvasElement, initial: SpriteStac
       rafId = 0;
       io?.disconnect();
       io = null;
+      unsubFrames?.();
+      unsubFrames = null;
       canvas.removeEventListener("pointerdown", onPointerDown);
       canvas.removeEventListener("pointermove", onPointerMove);
       canvas.removeEventListener("pointerup", onPointerUp);

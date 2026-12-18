@@ -45,7 +45,7 @@ function buildAnimatedAse(): Uint8Array {
   const hdr = new Uint8Array(128); const hdv = new DataView(hdr.buffer);
   const total = 128 + frames.reduce((s, f) => s + f.length, 0);
   hdv.setUint32(0, total, true); hdv.setUint16(4, 0xa5e0, true); hdv.setUint16(6, frames.length, true);
-  hdv.setUint16(8, 3, true); hdv.setUint16(10, 3, true); hdv.setUint16(12, 32, true); hdv.setUint16(16, 90, true);
+  hdv.setUint16(8, 3, true); hdv.setUint16(10, 3, true); hdv.setUint16(12, 32, true); hdv.setUint16(18, 90, true);
   return cat(hdr, ...frames);
 }
 
@@ -109,6 +109,25 @@ describe("animation import", () => {
     expect(count(single)).toBe(2);
   });
 
+  it("parseVoxFrames shares one Volume across held frames and bounds hostile key times", () => {
+    const m0 = model([2, 2, 2], [[0, 0, 0, 10]]);
+    const trn = (id: number, child: number, frames: Array<Array<[string, string]>>) => vchunk("nTRN", cat(i32(id), dict([]), i32(child, -1, 0, frames.length), ...frames.map((f) => dict(f))));
+    const graph = (far: number) => cat(trn(0, 1, [[]]), vchunk("nGRP", cat(i32(1), dict([]), i32(1, 2))),
+      trn(2, 3, [[["_f", "0"], ["_t", "0 0 0"]], [["_f", String(far)], ["_t", "3 0 0"]]]),
+      vchunk("nSHP", cat(i32(3), dict([]), i32(1), i32(0), dict([]))));
+    const t0 = performance.now();
+    const { frames } = parseVoxFrames(voxFile(cat(m0, graph(2000))), { normals: false });
+    expect(frames.length).toBe(2001);
+    expect(new Set(frames).size).toBe(2);
+    expect(frames[1999]).toBe(frames[0]);
+    expect(frames[2000]).not.toBe(frames[0]);
+    const huge = parseVoxFrames(voxFile(cat(m0, graph(1_000_000))), { normals: false });
+    expect(huge.frames.length).toBe(4096);
+    expect(new Set(huge.frames).size).toBe(1);
+    expect(performance.now() - t0).toBeLessThan(2000);
+    expect(() => parseVoxFrames(voxFile(cat(m0, graph(5))), { normals: false, maxVoxels: 1 })).toThrow(RangeError);
+  });
+
   it("parseVoxFrames treats multiple models without a scene graph as frames", () => {
     const bytes = voxFile(cat(model([2, 2, 1], [[0, 0, 0, 5]]), model([3, 2, 2], [[2, 1, 1, 6]]), model([1, 1, 1], [[0, 0, 0, 7]])));
     const { frames } = parseVoxFrames(bytes, { normals: false });
@@ -135,6 +154,12 @@ describe("animation import", () => {
       expect(manifest.frames.clips[1]).toMatchObject({ name: "walk", direction: "pingpong" });
       expect(manifest.files.slices).toBe(manifest.frames.files[0].slices);
       expect(fs.existsSync(path.join(dir, "out", "hero_slices.png"))).toBe(false);
+      // a stale frame file from an earlier, longer export is removed on re-export
+      fs.writeFileSync(path.join(dir, "out", "hero_f9_slices.png"), "stale");
+      execFileSync(process.execPath, [cliPath, "convert", path.join(dir, "hero.aseprite"), "-o", path.join(dir, "out"), "--frames"]);
+      expect(fs.existsSync(path.join(dir, "out", "hero_f9_slices.png"))).toBe(false);
+      expect(() => execFileSync(process.execPath, [cliPath, "convert", path.join(dir, "hero.aseprite"), "-o", path.join(dir, "o2"), "--frames", "--frame", "1"], { stdio: "pipe" })).toThrow();
+      expect(fs.existsSync(path.join(dir, "o2"))).toBe(false);
       // Every written frame strip decodes back to the same voxels as the parsed frames.
       const [w, l, h] = manifest.size;
       for (let i = 0; i < 4; i++) {

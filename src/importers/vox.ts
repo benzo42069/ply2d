@@ -229,12 +229,12 @@ function keyAt<T extends { f: number }>(list: T[], frame: number): T | undefined
   return pick ?? list[0];
 }
 
-interface Placed { pts: Array<{ x: number; y: number; z: number; ci: number }>; minX: number; minY: number; minZ: number; maxX: number; maxY: number; maxZ: number }
+interface Placed { pts: Array<{ x: number; y: number; z: number; ci: number }>; count: number; minX: number; minY: number; minZ: number; maxX: number; maxY: number; maxZ: number }
 
 /** Flatten the scene graph at animation `frame` into world-space voxels. */
-function placeFrame(file: VoxFile, frame: number): Placed {
+function placeFrame(file: VoxFile, frame: number, collect = true): Placed {
   const { models, nodes } = file;
-  const out: Placed = { pts: [], minX: Infinity, minY: Infinity, minZ: Infinity, maxX: -Infinity, maxY: -Infinity, maxZ: -Infinity };
+  const out: Placed = { pts: [], count: 0, minX: Infinity, minY: Infinity, minZ: Infinity, maxX: -Infinity, maxY: -Infinity, maxZ: -Infinity };
   const visit = (nodeId: number, curR: Rot, curT: Vec3, depth: number) => {
     if (depth > 64) return;
     const node = nodes.get(nodeId);
@@ -259,7 +259,8 @@ function placeFrame(file: VoxFile, frame: number): Placed {
         const wx = Math.round(curT[0] + rv[0]);
         const wy = Math.round(curT[1] + rv[1]);
         const wz = Math.round(curT[2] + rv[2]);
-        out.pts.push({ x: wx, y: wy, z: wz, ci: m.voxels[i + 3] });
+        out.count++;
+        if (collect) out.pts.push({ x: wx, y: wy, z: wz, ci: m.voxels[i + 3] });
         if (wx < out.minX) out.minX = wx; if (wx > out.maxX) out.maxX = wx;
         if (wy < out.minY) out.minY = wy; if (wy > out.maxY) out.maxY = wy;
         if (wz < out.minZ) out.minZ = wz; if (wz > out.maxZ) out.maxZ = wz;
@@ -324,8 +325,18 @@ export function parseVox(input: Uint8Array | ArrayBuffer, opts: ParseVoxOptions 
 
 /** Result of `parseVoxFrames`. */
 export interface VoxFrames {
-  /** One volume per animation frame, all with the same size and alignment. */
+  /**
+   * One entry per animation frame, all with the same size and alignment. Frames that hold a key
+   * share the same `Volume` object.
+   */
   frames: Volume[];
+}
+
+export interface ParseVoxFramesOptions extends Omit<ParseVoxOptions, "modelIndex"> {
+  /** Maximum number of frames returned (default 4096). */
+  maxFrames?: number;
+  /** Maximum total voxels across distinct key frames before giving up (default 20,000,000). */
+  maxVoxels?: number;
 }
 
 /**
@@ -334,7 +345,7 @@ export interface VoxFrames {
  * scene graph but with several models (older animation exports) give one frame per model. All frames
  * share one bounding box so they line up when played back.
  */
-export function parseVoxFrames(input: Uint8Array | ArrayBuffer, opts: Omit<ParseVoxOptions, "modelIndex"> = {}): VoxFrames {
+export function parseVoxFrames(input: Uint8Array | ArrayBuffer, opts: ParseVoxFramesOptions = {}): VoxFrames {
   const bytes = input instanceof Uint8Array ? input : new Uint8Array(input);
   const file = readVox(bytes);
   const name = opts.name ?? "vox";
@@ -355,22 +366,39 @@ export function parseVoxFrames(input: Uint8Array | ArrayBuffer, opts: Omit<Parse
     });
     return { frames };
   }
-  let maxF = 0;
+  // Distinct key times: frames between keys hold the previous key, so they share one Volume.
+  const keySet = new Set<number>([0]);
   for (const n of file.nodes.values()) {
-    if (n.kind === "trn") for (const k of n.frames) maxF = Math.max(maxF, k.f);
-    else if (n.kind === "shp") for (const k of n.models) maxF = Math.max(maxF, k.f);
+    if (n.kind === "trn") for (const k of n.frames) keySet.add(Math.max(0, Math.floor(k.f)));
+    else if (n.kind === "shp") for (const k of n.models) keySet.add(Math.max(0, Math.floor(k.f)));
   }
-  const count = Math.min(maxF + 1, 4096);
-  const placed: Placed[] = [];
+  const keys = [...keySet].sort((x, y) => x - y);
+  const maxFrames = opts.maxFrames ?? 4096;
+  const count = Math.min(keys[keys.length - 1] + 1, maxFrames);
+  const usedKeys = keys.filter((k) => k < count);
+  // Pass 1: shared bounds and total size, without keeping any voxels.
   let minX = Infinity, minY = Infinity, minZ = Infinity, maxX = -Infinity, maxY = -Infinity, maxZ = -Infinity;
-  for (let f = 0; f < count; f++) {
-    const pl = placeFrame(file, f);
-    placed.push(pl);
-    if (pl.pts.length === 0) continue;
+  let total = 0;
+  const maxVoxels = opts.maxVoxels ?? 20_000_000;
+  for (const k of usedKeys) {
+    const pl = placeFrame(file, k, false);
+    total += pl.count;
+    if (total > maxVoxels) throw new RangeError(`.vox animation exceeds ${maxVoxels} voxels across key frames (raise opts.maxVoxels)`);
+    if (pl.count === 0) continue;
     minX = Math.min(minX, pl.minX); minY = Math.min(minY, pl.minY); minZ = Math.min(minZ, pl.minZ);
     maxX = Math.max(maxX, pl.maxX); maxY = Math.max(maxY, pl.maxY); maxZ = Math.max(maxZ, pl.maxZ);
   }
   if (!Number.isFinite(minX)) return { frames: [parseVox(bytes, opts)] };
   const bounds = { minX, minY, minZ, w: maxX - minX + 1, l: maxY - minY + 1, h: maxZ - minZ + 1 };
-  return { frames: placed.map((pl, i) => placedVolume(file, pl, bounds, `${name}#${i}`, normals)) };
+  // Pass 2: one volume per key (built and released one at a time), held across the frames until the next key.
+  const byKey = new Map<number, Volume>();
+  for (const k of usedKeys) byKey.set(k, placedVolume(file, placeFrame(file, k, true), bounds, `${name}#${k}`, normals));
+  const frames: Volume[] = [];
+  let cur = byKey.get(0)!;
+  for (let f = 0; f < count; f++) {
+    const v = byKey.get(f);
+    if (v) cur = v;
+    frames.push(cur);
+  }
+  return { frames };
 }

@@ -26,7 +26,7 @@ export interface FlipbookOptions {
   clip?: string;
   /** Start playing immediately (default true). */
   autoplay?: boolean;
-  /** Playback rate multiplier (default 1; negative is not allowed, use a reverse clip). */
+  /** Playback rate multiplier (default 1; must be >= 0, use a reverse clip to play backwards). */
   speed?: number;
   /** Called whenever the shown frame changes. */
   onFrame?: (frame: number, flipbook: Flipbook) => void;
@@ -46,7 +46,10 @@ export interface Flipbook extends FrameSource {
   speed: number;
   /** Advance by `dt` seconds; returns true when the shown frame changed. */
   update(dt: number): boolean;
-  /** Play a clip from its start (or resume the current one when `name` is omitted). */
+  /**
+   * Play a clip from its start (switching clips, or replaying a finished one); playing the current clip
+   * while paused resumes it. Omit `name` to resume; `null` plays the whole sequence.
+   */
   play(name?: string | null, opts?: { restart?: boolean }): void;
   pause(): void;
   /** Jump to an absolute frame index and stop. */
@@ -98,8 +101,25 @@ export function createFlipbook(opts: FlipbookOptions): Flipbook {
   let loops = 0;
   let acc = 0; // ms into the current frame
   let playing = opts.autoplay ?? true;
+  if (opts.speed !== undefined && !(Number.isFinite(opts.speed) && opts.speed >= 0)) {
+    throw new RangeError(`flipbook speed must be a finite number >= 0, got ${opts.speed}`);
+  }
   let speed = opts.speed ?? 1;
   let frame = seq[0];
+  const listeners = new Set<() => void>();
+  const notify = () => listeners.forEach((f) => f());
+  const cycleMs = () => { let t = 0; for (const f of seq) t += durs[f]; return t; };
+  // Finite ping-pong clips come to rest on their first frame (the turn back home completes).
+  const restFrame = (): number => {
+    const c = clipName ? clips.find((k) => k.name === clipName) : undefined;
+    return c && (c.direction === "pingpong" || c.direction === "pingpong_reverse") ? seq[0] : seq[seq.length - 1];
+  };
+  const finish = () => {
+    playing = false;
+    acc = 0;
+    pos = seq.indexOf(restFrame());
+    frame = restFrame();
+  };
 
   const fb: Flipbook = {
     get frames() { return frames; },
@@ -108,24 +128,50 @@ export function createFlipbook(opts: FlipbookOptions): Flipbook {
     get clip() { return clipName; },
     get playing() { return playing; },
     get speed() { return speed; },
-    set speed(v: number) { speed = Number.isFinite(v) && v >= 0 ? v : 1; },
+    set speed(v: number) {
+      if (!Number.isFinite(v) || v < 0) throw new RangeError(`flipbook speed must be a finite number >= 0, got ${v}`);
+      speed = v;
+    },
     get clips() { return clips; },
+    subscribe(listener) {
+      listeners.add(listener);
+      return () => { listeners.delete(listener); };
+    },
     update(dt) {
       if (!playing || !(dt > 0) || speed === 0) return false;
       const start = frame;
       acc += dt * 1000 * speed;
-      // Bounded so a huge dt (tab switch) can't spin forever.
-      for (let guard = 0; guard < 10000 && acc >= durs[frame]; guard++) {
+      // Catch up after long pauses (tab switch) in O(frames), firing callbacks for at most one cycle.
+      const cycle = cycleMs();
+      if (acc >= durs[frame] + cycle) {
+        if (repeatTotal > 0) {
+          // Remaining time in the whole clip from the start of the current frame.
+          let rest = 0;
+          for (let k = pos; k < seq.length; k++) rest += durs[seq[k]];
+          rest += (repeatTotal - loops - 1) * cycle;
+          if (acc >= rest) {
+            finish();
+            opts.onEnd?.(clipName, fb);
+            if (frame !== start) opts.onFrame?.(frame, fb);
+            return frame !== start;
+          }
+        }
+        // Skip whole cycles, keeping the phase within the current cycle.
+        const whole = Math.floor((acc - durs[frame]) / cycle);
+        acc -= whole * cycle;
+        loops += whole;
+      }
+      while (acc >= durs[frame]) {
         acc -= durs[frame];
         if (pos + 1 < seq.length) {
           pos++;
         } else {
           loops++;
           if (repeatTotal > 0 && loops >= repeatTotal) {
-            playing = false;
-            acc = 0;
+            finish();
+            if (frame !== start) opts.onFrame?.(frame, fb);
             opts.onEnd?.(clipName, fb);
-            break;
+            return frame !== start;
           }
           pos = 0;
         }
@@ -135,45 +181,62 @@ export function createFlipbook(opts: FlipbookOptions): Flipbook {
       return frame !== start;
     },
     play(name, { restart = false } = {}) {
+      const before = frame, wasPlaying = playing;
       if (name === undefined) {
         if (restart) { pos = 0; loops = 0; acc = 0; frame = seq[0]; }
+        else if (!playing && repeatTotal > 0 && loops >= repeatTotal) { pos = 0; loops = 0; acc = 0; frame = seq[0]; } // replay a finished clip
         playing = true;
-        return;
-      }
-      if (name === null) {
+      } else if (name === null) {
         if (clipName !== null || restart) {
           clipName = null; seq = sequenceOf(0, n - 1, "forward"); repeatTotal = 0;
-          pos = 0; loops = 0; acc = 0; frame = seq[0];
+          pos = Math.max(0, seq.indexOf(frame)); loops = 0; acc = 0;
+          if (restart) { pos = 0; frame = seq[0]; }
         }
         playing = true;
-        return;
+      } else {
+        const c = clips.find((k) => k.name === name);
+        if (!c) throw new RangeError(`Unknown flipbook clip "${name}" (have: ${clips.map((k) => k.name).join(", ") || "none"})`);
+        const finished = repeatTotal > 0 && loops >= repeatTotal;
+        if (clipName !== name || restart || finished) {
+          clipName = name;
+          seq = sequenceOf(c.from, c.to, c.direction);
+          repeatTotal = c.repeat;
+          pos = 0; loops = 0; acc = 0;
+          frame = seq[0];
+        }
+        playing = true;
       }
-      const c = clips.find((k) => k.name === name);
-      if (!c) throw new RangeError(`Unknown flipbook clip "${name}" (have: ${clips.map((k) => k.name).join(", ") || "none"})`);
-      if (clipName !== name || restart || !playing) {
-        clipName = name;
-        seq = sequenceOf(c.from, c.to, c.direction);
-        repeatTotal = c.repeat;
-        pos = 0; loops = 0; acc = 0;
-        const prev = frame;
-        frame = seq[0];
-        if (frame !== prev) opts.onFrame?.(frame, fb);
-      }
-      playing = true;
+      if (frame !== before) opts.onFrame?.(frame, fb);
+      if (frame !== before || playing !== wasPlaying) notify();
     },
-    pause() { playing = false; },
+    pause() {
+      if (!playing) return;
+      playing = false;
+      notify();
+    },
     seek(f) {
       const idx = Math.max(0, Math.min(n - 1, Math.floor(f)));
       playing = false;
       acc = 0;
       const p = seq.indexOf(idx);
-      pos = p >= 0 ? p : 0;
+      if (p >= 0) pos = p;
+      else {
+        // Outside the current clip: switch to the whole sequence so play() continues from here.
+        clipName = null; seq = sequenceOf(0, n - 1, "forward"); repeatTotal = 0; loops = 0; pos = idx;
+      }
+      const changed = frame !== idx;
       frame = idx;
+      if (changed) opts.onFrame?.(frame, fb);
+      notify();
     },
   };
   if (opts.clip) {
-    fb.play(opts.clip);
-    if (!(opts.autoplay ?? true)) playing = false;
+    const c = clips.find((k) => k.name === opts.clip);
+    if (!c) throw new RangeError(`Unknown flipbook clip "${opts.clip}"`);
+    clipName = c.name;
+    seq = sequenceOf(c.from, c.to, c.direction);
+    repeatTotal = c.repeat;
+    frame = seq[0];
   }
   return fb;
 }
@@ -330,19 +393,48 @@ export function createTimeline(opts: TimelineOptions = {}): Timeline {
     if (st.end > duration) duration = st.end;
   };
 
+  // Start values are resolved up front, in start order: each tween starts from the value earlier tweens
+  // on the same property produce at its start time (or the property's value when first evaluated). This
+  // makes results independent of how `update` slices time.
+  const baseVals = new Map<TweenTarget, Map<string, number>>();
+  let primed = 0;
+  const prime = () => {
+    if (primed === steps.length) return;
+    const order = steps
+      .map((st, i) => ({ st, i }))
+      .filter((x) => x.st.kind === "tween")
+      .sort((a, b) => a.st.start - b.st.start || a.i - b.i)
+      .map((x) => x.st);
+    for (let oi = 0; oi < order.length; oi++) {
+      const st = order[oi];
+      for (const p of st.props!) {
+        if (p.captured) continue;
+        let m = baseVals.get(st.target!);
+        if (!m) { m = new Map(); baseVals.set(st.target!, m); }
+        if (!m.has(p.key)) { const cur = Number(st.target![p.key]); m.set(p.key, Number.isFinite(cur) ? cur : 0); }
+        let v = m.get(p.key)!;
+        for (let oj = 0; oj < oi; oj++) {
+          const e = order[oj];
+          if (e.target !== st.target) continue;
+          const q = e.props!.find((x) => x.key === p.key);
+          if (!q) continue;
+          const span = e.end - e.start;
+          const k = span <= 0 ? 1 : Math.max(0, Math.min(1, (st.start - e.start) / span));
+          v = q.from! + (q.to - q.from!) * e.ease!(k);
+        }
+        p.from = v;
+        p.captured = true;
+      }
+    }
+    primed = steps.length;
+  };
+
   const applyTween = (st: Step, t: number) => {
     const span = st.end - st.start;
     const k = span <= 0 ? 1 : Math.max(0, Math.min(1, (t - st.start) / span));
     const e = st.ease!(k);
     const target = st.target!;
-    for (const p of st.props!) {
-      if (!p.captured) {
-        const cur = Number(target[p.key]);
-        p.from = p.from ?? (Number.isFinite(cur) ? cur : 0);
-        p.captured = true;
-      }
-      target[p.key] = p.from! + (p.to - p.from!) * e;
-    }
+    for (const p of st.props!) target[p.key] = p.from! + (p.to - p.from!) * e;
   };
   const fire = (st: Step) => {
     if (st.kind === "call") st.fn!(tl);
@@ -356,6 +448,7 @@ export function createTimeline(opts: TimelineOptions = {}): Timeline {
   // tween that touches them (if it has captured one), then every tween begun by `t` applies in start
   // order, so later steps on the same property win.
   const applyAt = (t: number) => {
+    prime();
     for (let i = steps.length - 1; i >= 0; i--) {
       const st = steps[i];
       if (st.kind !== "tween" || st.start <= t) continue;
@@ -385,15 +478,24 @@ export function createTimeline(opts: TimelineOptions = {}): Timeline {
     },
     update(dt) {
       if (!playing || done || !(dt > 0)) return playing && !done;
+      prime();
       let remaining = dt;
       for (let guard = 0; guard < 100000 && remaining > 0 && !done; guard++) {
         if (direction > 0 && time === 0 && !zeroFired) {
           zeroFired = true;
           for (const st of steps) if (st.kind !== "tween" && st.start === 0) fire(st);
+          if (!playing) break;
         }
         const prev = time;
         const toEdge = direction > 0 ? duration - time : time;
-        const stepDt = Math.min(remaining, toEdge);
+        // Advance event by event so an event/call that pauses the timeline stops it right there.
+        let toEvent = Infinity;
+        for (const st of steps) {
+          if (st.kind === "tween") continue;
+          const d = direction > 0 ? st.start - time : time - st.start;
+          if (d > 0 && d < toEvent) toEvent = d;
+        }
+        const stepDt = Math.min(remaining, toEdge, toEvent);
         time += stepDt * direction;
         remaining -= stepDt;
         // Snap float drift onto the edges so events placed exactly at the start/end still fire.
@@ -406,6 +508,7 @@ export function createTimeline(opts: TimelineOptions = {}): Timeline {
           if (crossed) fire(st);
         }
         applyAt(time);
+        if (!playing) break; // paused by an event/call
         const atEdge = direction > 0 ? time >= duration : time <= 0;
         if (atEdge) {
           passes++;
@@ -451,8 +554,8 @@ export function controllerTarget(ctrl: {
   getPose(): { yaw: number; pitch: number; roll: number };
   setPose(p: Partial<{ yaw: number; pitch: number; roll: number }>): void;
   update(o: { spread?: number }): void;
-}): TweenTarget {
-  let spread = 1;
+}, { spread: spread0 = 1 }: { /** The controller's current `spread` option (default 1). */ spread?: number } = {}): TweenTarget {
+  let spread = spread0;
   return {
     get yaw() { return ctrl.getPose().yaw; },
     set yaw(v: number) { ctrl.setPose({ yaw: v }); },

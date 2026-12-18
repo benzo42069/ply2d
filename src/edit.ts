@@ -54,8 +54,10 @@ const growTyped = <T extends Uint8Array | Uint16Array | Uint32Array | Int8Array 
  */
 export function editVolume(vol: Volume): VolumeEditor {
   const { w, l, h, strideZ } = vol;
-  // Free voxel ids (from removals) are reused before new ids are allocated.
-  const free: number[] = [];
+  // Free voxel ids (from removals) are reused before new ids are allocated; kept on the volume so a
+  // later editor for the same volume reuses them too.
+  const free: number[] = (vol._freeIds ??= []);
+  let metaRemoved = false;
   let palIndex: Map<number, number> | null = null;
   let paletteGrew = false;
   let dx0 = w, dy0 = l, dz0 = h, dx1 = -1, dy1 = -1, dz1 = -1;
@@ -147,7 +149,7 @@ export function editVolume(vol: Volume): VolumeEditor {
       const md = vol.vMeta ? vol.vMeta[sid] : 0;
       const out: RemovedVoxel = { x: xi, y: yi, z: zi, color: colorOf(sid), material: (md & 3) as MaterialId, emissive: (md & 4) !== 0 };
       vol.voxId[i] = 0;
-      if (vol.vMeta) vol.vMeta[sid] = 0;
+      if (vol.vMeta) { if (vol.vMeta[sid]) metaRemoved = true; vol.vMeta[sid] = 0; }
       if (vol.vAO) vol.vAO[sid] = 0;
       free.push(sid);
       touch(xi, yi, zi);
@@ -238,6 +240,13 @@ export function editVolume(vol: Volume): VolumeEditor {
       if (vol.vAO) {
         const o = vol._aoOpts ?? { radius: 1 as const, maxLevel: 2 as const, strength: 1, ground: true };
         computeAO(vol, o, grow(o.radius));
+      }
+      // Removing the last specular/emissive voxel re-enables the matte fast paths.
+      if (metaRemoved && vol.vMeta) {
+        let spec = false, emi = false;
+        for (let i = 1; i <= vol.occCount && !(spec && emi); i++) { const m = vol.vMeta[i]; if (m & 3) spec = true; if (m & 4) emi = true; }
+        vol.hasSpec = spec; vol.hasEmi = emi;
+        metaRemoved = false;
       }
       vol._lazyOcc = null; vol._lazyRgb = null; vol._lazyNorm = null; vol._lazyMat = null; vol._lazyEmi = null; vol._lazySurf = null;
       if (paletteGrew) { vol._celLut = null; vol._celAmb = Number.NaN; paletteGrew = false; }

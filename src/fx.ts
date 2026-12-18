@@ -295,7 +295,7 @@ export interface DebrisOptions {
   gravity?: number;
   /** Vertical restitution on ground hits, 0..1 (default 0.35). */
   bounce?: number;
-  /** Horizontal speed kept per ground hit, 0..1 (default 0.7). */
+  /** Horizontal speed kept per ground impact, 0..1 (default 0.7); resting debris slows with a time-based drag. */
   friction?: number;
   /** Seconds a particle lives (default 1.6; ±25% jitter). */
   life?: number;
@@ -352,7 +352,7 @@ export function createDebris(opts: DebrisOptions = {}): Debris {
   const px = new Float32Array(max), py = new Float32Array(max), pz = new Float32Array(max);
   const vx = new Float32Array(max), vy = new Float32Array(max), vz = new Float32Array(max);
   const life = new Float32Array(max), col = new Uint32Array(max);
-  let n = 0, head = 0;
+  let n = 0;
   let seed = (opts.seed ?? 1) >>> 0 || 1;
   const rnd = () => { seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0; return seed / 4294967296; };
 
@@ -361,7 +361,11 @@ export function createDebris(opts: DebrisOptions = {}): Debris {
     spawn(x, y, z, ax, ay, az, color, l = life0 * (0.75 + rnd() * 0.5)) {
       let i: number;
       if (n < max) i = n++;
-      else { i = head; head = (head + 1) % max; } // recycle the oldest slot
+      else {
+        // Pool full: recycle the particle closest to expiring.
+        i = 0;
+        for (let k = 1; k < n; k++) if (life[k] < life[i]) i = k;
+      }
       px[i] = x; py[i] = y; pz[i] = z; vx[i] = ax; vy[i] = ay; vz[i] = az; life[i] = l; col[i] = color >>> 0;
     },
     spawnVoxels(voxels, pose, so = {}) {
@@ -404,16 +408,25 @@ export function createDebris(opts: DebrisOptions = {}): Debris {
             vx[i] = vx[last]; vy[i] = vy[last]; vz[i] = vz[last];
             life[i] = life[last]; col[i] = col[last];
           }
-          if (head >= n) head = 0;
           i--;
           continue;
         }
-        vz[i] += gravity * dt;
+        const resting = pz[i] === 0 && vz[i] === 0;
+        if (resting) {
+          // Sliding on the ground: exponential drag in time (frame-rate independent).
+          const drag = Math.exp(-6 * dt);
+          vx[i] *= drag; vy[i] *= drag;
+        } else {
+          vz[i] += gravity * dt;
+        }
         px[i] += vx[i] * dt; py[i] += vy[i] * dt; pz[i] += vz[i] * dt;
         if (pz[i] < 0) {
           pz[i] = 0;
-          if (vz[i] < 0) vz[i] = -vz[i] * bounce;
-          vx[i] *= friction; vy[i] *= friction;
+          if (vz[i] < 0) {
+            // One impact: bounce and lose some horizontal speed.
+            vz[i] = -vz[i] * bounce;
+            vx[i] *= friction; vy[i] *= friction;
+          }
           if (vz[i] < 4) vz[i] = 0; // settle instead of buzzing on the ground
         }
       }
@@ -431,7 +444,7 @@ export function createDebris(opts: DebrisOptions = {}): Debris {
         if (size === 2) { stage.setPixel(sx + 1, sy, col[i], d); stage.setPixel(sx, sy + 1, col[i], d); stage.setPixel(sx + 1, sy + 1, col[i], d); }
       }
     },
-    clear() { n = 0; head = 0; },
+    clear() { n = 0; },
   };
   return debris;
 }

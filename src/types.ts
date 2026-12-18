@@ -66,6 +66,11 @@ export interface FrameSource {
   readonly playing: boolean;
   /** Advance by `dt` seconds; return true when `volume` changed. */
   update(dt: number): boolean;
+  /**
+   * Optional change notification: call `listener` whenever playback starts/stops or the frame changes
+   * outside `update` (play, pause, seek). Lets controllers restart their render loop. Returns unsubscribe.
+   */
+  subscribe?(listener: () => void): () => void;
 }
 
 export interface Volume {
@@ -74,6 +79,10 @@ export interface Volume {
   l: number;
   h: number;
   strideZ: number;
+  /**
+   * Highest voxel id in use (ids are 1..occCount). Equals the number of voxels unless the volume was
+   * edited with `ply2d/edit`, where removed ids can be free; count `voxId` for the exact number.
+   */
   occCount: number;
   palCount: number;
   palRgb: Uint8Array;
@@ -98,6 +107,8 @@ export interface Volume {
   vAO?: Uint8Array | null;
   /** Increments on every committed edit (`ply2d/edit`), so caches keyed by volume can invalidate. */
   version?: number;
+  /** Voxel ids freed by `ply2d/edit` removals, reused by later edits (any editor instance). */
+  _freeIds?: number[];
   /** AO options of the last `computeAO`, reused for partial AO updates after edits. */
   _aoOpts?: { radius: 1 | 2; maxLevel: 1 | 2 | 3; strength: number; ground: boolean };
   _celLut: Uint32Array | null;

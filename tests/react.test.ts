@@ -6,6 +6,7 @@ import {
   SpriteRig,
   SpriteScene,
   SpriteStack,
+  useFlipbook,
   useSpriteVolume,
   type SpriteSceneHandle,
   type SpriteStackHandle,
@@ -14,6 +15,32 @@ import {
 (globalThis as unknown as { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
 describe("React adapter", () => {
+  it("useFlipbook loads frames lazily and <SpriteStack frames> draws them", async () => {
+    await import("../src/anim.js");
+    const f0 = createVolume(4, 4, 3).fillBox(0, 0, 0, 3, 3, 2, [200, 60, 50]).build({ normals: true });
+    const f1 = createVolume(4, 4, 3).fillBox(1, 1, 0, 2, 2, 2, [60, 200, 50]).build({ normals: true });
+    // A FrameSource-like flipbook source: use the hook with a direct Volume (single frame), then a real flipbook.
+    const container = document.createElement("div");
+    document.body.appendChild(container);
+    const root = createRoot(container);
+    let hookOut: ReturnType<typeof useFlipbook> | null = null;
+    function Probe() { hookOut = useFlipbook(f0, { clip: null }); return null; }
+    await act(async () => { root.render(createElement(Probe)); });
+    for (let i = 0; i < 10; i++) await act(async () => { await new Promise((r) => setTimeout(r, 2)); });
+    expect(hookOut!.status).toBe("ready");
+    expect(hookOut!.flipbook!.frames.length).toBe(1);
+    const { createFlipbook } = await import("../src/anim.js");
+    const fb = createFlipbook({ frames: [f0, f1], autoplay: false });
+    const ref = createRef<SpriteStackHandle>();
+    await act(async () => { root.render(createElement(SpriteStack, { ref, frames: fb, pauseOffscreen: false, size: 24 })); });
+    const a = Array.from(ref.current!.controller!.stage.buf32);
+    fb.seek(1);
+    await act(async () => { root.render(createElement(SpriteStack, { ref, frames: fb, pauseOffscreen: false, size: 24, yaw: 0.55 })); });
+    expect(Array.from(ref.current!.controller!.stage.buf32)).not.toEqual(a);
+    act(() => root.unmount());
+    container.remove();
+  });
+
   it("SpriteStack shading presets and ao prop change the render; ao bakes once and ao=false ignores it; glow loads lazily", async () => {
     const mk = () => createVolume(12, 12, 8).fillBox(0, 0, 0, 11, 11, 1, [180, 180, 180]).fillBox(0, 0, 2, 3, 11, 7, [200, 120, 90]).build({ normals: true });
     const container = document.createElement("div");

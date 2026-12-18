@@ -3,6 +3,7 @@ import { clamp, dampedSpring, packRgba, rotZXY } from "./math.js";
 import { applyOutlines, drawProjectedShadow, drawVolumeInverse, makeLight } from "./raster.js";
 import { createStage } from "./stage.js";
 import type {
+  FrameSource,
   Light,
   OutlineOptions,
   ShadingModel,
@@ -196,6 +197,11 @@ export interface SceneEntityInput {
    * per-voxel shadows at the raw yaw, which may sit up to half a step off the sprite.
    */
   cache?: TurntableCache;
+  /**
+   * Animated frames (e.g. a flipbook from `ply2d/anim`): the entity draws `frames.volume`. The scene
+   * doesn't advance it; call `frames.update(dt)` in your game loop. Animated entities draw live.
+   */
+  frames?: FrameSource;
   x?: number;
   y?: number;
   z?: number;
@@ -217,6 +223,7 @@ export interface SceneEntity {
   pickId: number;
   volume?: Volume;
   cache?: TurntableCache;
+  frames?: FrameSource;
   x: number;
   y: number;
   z: number;
@@ -285,10 +292,11 @@ export function createScene(aw: number, ah: number, opts: SceneOptions = {}): Sc
   const entities = new Map<string, SceneEntity>();
   // Baked cached-entity shadows per volume for the current camera squash, keyed by quantized yaw.
   // Reset when squash changes; capped so a cache whose quantize() doesn't quantize can't grow it forever.
-  const shadowBake = new WeakMap<Volume, { sq: number; byYaw: Map<number, Int16Array> }>();
+  const shadowBake = new WeakMap<Volume, { sq: number; ver: number; byYaw: Map<number, Int16Array> }>();
   const bakedShadowFor = (vol: Volume, qYaw: number, M: ReturnType<typeof rotZXY>, bx: number, by: number, bz: number, sq: number): Int16Array => {
     let entry = shadowBake.get(vol);
-    if (!entry || entry.sq !== sq) { entry = { sq, byYaw: new Map() }; shadowBake.set(vol, entry); }
+    const ver = vol.version ?? 0;
+    if (!entry || entry.sq !== sq || entry.ver !== ver) { entry = { sq, ver, byYaw: new Map() }; shadowBake.set(vol, entry); }
     let pts = entry.byYaw.get(qYaw);
     if (!pts) {
       if (entry.byYaw.size >= 1024) entry.byYaw.clear();
@@ -334,12 +342,14 @@ export function createScene(aw: number, ah: number, opts: SceneOptions = {}): Sc
         scene.remove(input.id);
       }
       const pickId = allocPickId();
-      const defaultR = input.volume ? Math.max(input.volume.w, input.volume.l) * 0.5 : 8;
+      const v0 = input.frames?.volume ?? input.volume;
+      const defaultR = v0 ? Math.max(v0.w, v0.l) * 0.5 : 8;
       const entity: SceneEntity = {
         id: input.id,
         pickId,
         volume: input.volume,
         cache: input.cache,
+        frames: input.frames,
         x: input.x ?? 0,
         y: input.y ?? 0,
         z: input.z ?? 0,
@@ -418,7 +428,7 @@ export function createScene(aw: number, ah: number, opts: SceneOptions = {}): Sc
 
       for (const e of entities.values()) {
         if (!e.visible) continue;
-        if (e.cache && Math.abs(e.pitch) < 1e-4 && Math.abs(e.roll) < 1e-4 && e.sliceSpread <= 1.01 && Math.abs(e.swayX) < 0.02 && Math.abs(e.swayY) < 0.02) {
+        if (e.cache && !e.frames && Math.abs(e.pitch) < 1e-4 && Math.abs(e.roll) < 1e-4 && e.sliceSpread <= 1.01 && Math.abs(e.swayX) < 0.02 && Math.abs(e.swayY) < 0.02) {
           cachedList.push(e);
           // Cached sprites still cast a ground shadow when the source volume is known (see the
           // `SceneEntityInput.cache` docs for the assumptions). Grounded entities (z = 0) with a
@@ -446,15 +456,16 @@ export function createScene(aw: number, ah: number, opts: SceneOptions = {}): Sc
           }
           continue;
         }
-        if (!e.volume) continue;
+        const vol = e.frames ? e.frames.volume : e.volume;
+        if (!vol) continue;
         const M = rotZXY(e.yaw, e.pitch, e.roll);
-        const [px, py, pz] = e.volume.pivot;
+        const [px, py, pz] = vol.pivot;
         const bx = e.x - (M[0] * px + M[1] * py + M[2] * pz);
         const by = e.y - (M[3] * px + M[4] * py + M[5] * pz);
         const bz = e.z - (M[6] * px + M[7] * py + M[8] * pz);
-        liveList.push({ entity: e, vol: e.volume, M, bx, by, bz });
+        liveList.push({ entity: e, vol, M, bx, by, bz });
         if (scene.shadows && e.shadow) {
-          shadowList.push({ vol: e.volume, M, bx, by, bz, swayX: e.swayX, swayY: e.swayY, sliceSpread: e.sliceSpread });
+          shadowList.push({ vol, M, bx, by, bz, swayX: e.swayX, swayY: e.swayY, sliceSpread: e.sliceSpread });
         }
       }
 

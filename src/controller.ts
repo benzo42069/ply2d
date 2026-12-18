@@ -1,7 +1,7 @@
 import { clamp, dampedSpring, packRgba, parseColor, rotZXY, wrapAngle } from "./math.js";
 import { applyOutlines, drawProjectedShadow, drawVolumeInverse, makeLight } from "./raster.js";
 import { createStage } from "./stage.js";
-import type { ColorInput, OutlineOptions, ShadingModel, ShadowOptions, Stage, Vec2, Vec3, Volume } from "./types.js";
+import type { ColorInput, FrameSource, OutlineOptions, ShadingModel, ShadowOptions, Stage, Vec2, Vec3, Volume } from "./types.js";
 
 /** Euler orientation of a rendered sprite stack, in radians. */
 export interface SpriteStackPose {
@@ -49,6 +49,12 @@ export type SizeProp = number | [width: number, height: number];
 export interface SpriteStackOptions {
   /** Pre-decoded 3D `Volume` to display. */
   volume?: Volume | null;
+  /**
+   * Animated frames, e.g. `createFlipbook(...)` from `ply2d/anim`. While it plays, the controller
+   * advances it every frame and draws its current volume (overrides `volume`). Paused while off-screen,
+   * `paused`, or under reduced motion.
+   */
+  frames?: FrameSource | null;
   /** Logical art-pixel canvas size (square or `[width, height]`). Auto-fits the volume when omitted. */
   size?: SizeProp;
   /** Integer display scale multiplier applied once on blit (default `4`). */
@@ -199,7 +205,7 @@ function prefersReducedMotion(): boolean {
  */
 export function createSpriteStack(canvas: HTMLCanvasElement, initial: SpriteStackOptions = {}): SpriteStackController {
   let opts: SpriteStackOptions = { ...initial };
-  let volume: Volume | null = initial.volume ?? null;
+  let volume: Volume | null = initial.frames?.volume ?? initial.volume ?? null;
   let [aw, ah] = fitSize(volume, opts.size);
   let scale = Math.max(1, Math.round(opts.scale ?? 4));
   let stage = createStage(aw, ah);
@@ -297,7 +303,8 @@ export function createSpriteStack(canvas: HTMLCanvasElement, initial: SpriteStac
     const ix = resolveInteraction(opts.interactive);
     const reduced = isReduced();
     const spin = !reduced && Math.abs(resolveAutoSpin(opts.autoSpin)) > 1e-4;
-    const moving = Math.abs(yawVel) > 1e-3 || Math.abs(spreadOffset) > 1e-3 || Math.abs(spreadVel) > 1e-3;
+    const animating = !reduced && !!opts.frames && opts.frames.playing;
+    const moving = animating || Math.abs(yawVel) > 1e-3 || Math.abs(spreadOffset) > 1e-3 || Math.abs(spreadVel) > 1e-3;
     const tilting = hovering && !reduced && (ix.tilt || ix.light);
     const settlingTilt = Math.abs(tiltPitch) > 1e-4 || Math.abs(tiltRoll) > 1e-4;
     const baseLight = opts.lightDir ?? DEFAULT_LIGHT;
@@ -320,6 +327,13 @@ export function createSpriteStack(canvas: HTMLCanvasElement, initial: SpriteStac
     const reduced = isReduced();
     const ix = resolveInteraction(opts.interactive);
     let changed = dirty;
+
+    if (opts.frames && !opts.paused && !reduced) {
+      if (opts.frames.update(dt) || opts.frames.volume !== volume) {
+        volume = opts.frames.volume;
+        changed = true;
+      }
+    }
 
     if (!dragging && !opts.paused) {
       const spin = reduced ? 0 : resolveAutoSpin(opts.autoSpin);
@@ -527,6 +541,7 @@ export function createSpriteStack(canvas: HTMLCanvasElement, initial: SpriteStac
     update(next) {
       opts = { ...opts, ...next };
       if (next.volume !== undefined) volume = next.volume ?? null;
+      if (next.frames) volume = next.frames.volume;
       if (next.yaw !== undefined) { yaw = next.yaw; emittedYaw = yaw; }
       if (next.pitch !== undefined) { pitch = next.pitch; emittedPitch = pitch; }
       if (next.roll !== undefined) { roll = next.roll; emittedRoll = roll; }

@@ -57,6 +57,17 @@ export interface ShadingModel {
   readonly name?: string;
 }
 
+/**
+ * Anything that supplies the volume to draw and can advance over time, e.g. a flipbook from
+ * `ply2d/anim`. Accepted by `createSpriteStack({ frames })`, React `frames` and scene entities.
+ */
+export interface FrameSource {
+  readonly volume: Volume;
+  readonly playing: boolean;
+  /** Advance by `dt` seconds; return true when `volume` changed. */
+  update(dt: number): boolean;
+}
+
 export interface Volume {
   name: string;
   w: number;
@@ -85,6 +96,10 @@ export interface Volume {
    * bands to darken (0..3). Created by `computeAO` from `ply2d/shading`.
    */
   vAO?: Uint8Array | null;
+  /** Increments on every committed edit (`ply2d/edit`), so caches keyed by volume can invalidate. */
+  version?: number;
+  /** AO options of the last `computeAO`, reused for partial AO updates after edits. */
+  _aoOpts?: { radius: 1 | 2; maxLevel: 1 | 2 | 3; strength: number; ground: boolean };
   _celLut: Uint32Array | null;
   _celAmb: number;
   _celEmi: number;
@@ -498,6 +513,17 @@ export interface SpriteStackManifest {
     materials?: string;
     emissive?: string;
     sheet?: string;
+  };
+  /**
+   * Optional animation (added in 0.2; readers that ignore it still get frame 0 from `files`).
+   * Every frame has the same `size`.
+   */
+  frames?: {
+    files: Array<{ slices: string; normals?: string; materials?: string; emissive?: string }>;
+    /** Per-frame durations in ms. */
+    durations?: number[];
+    /** Named clips (inclusive frame ranges). */
+    clips?: Array<{ name: string; from: number; to: number; direction?: "forward" | "reverse" | "pingpong" | "pingpong_reverse"; repeat?: number }>;
   };
 }
 

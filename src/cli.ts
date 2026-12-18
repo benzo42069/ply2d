@@ -1,11 +1,11 @@
 import fs from "node:fs";
 import path from "node:path";
 import { renderSpriteSheet } from "./cache.js";
-import { parseAseprite } from "./importers/aseprite.js";
+import { parseAseprite, parseAsepriteFrames } from "./importers/aseprite.js";
 import { parseGlbToVolume } from "./importers/glb.js";
 import { parseObjToVolume } from "./importers/obj.js";
 import { decodePng, encodePng } from "./importers/png.js";
-import { parseVox } from "./importers/vox.js";
+import { parseVox, parseVoxFrames } from "./importers/vox.js";
 import { computeNormals, decodeStripVolume, encodeStrip } from "./volume.js";
 import type { RgbaImage, SpriteStackManifest, Volume } from "./types.js";
 
@@ -32,13 +32,14 @@ Options:
   --fill                Solid-fill closed mesh interiors
   --slices <n>          Slice count when reading a raw .png strip
   --frame <n>           Frame index for .aseprite (default: 0)
+  --frames              Also export every animation frame of a .aseprite/.vox (manifest \`frames\`)
   --no-normals          Skip generating/writing normal map strip
   --sheet <n>           Also export an N-direction turntable sprite sheet PNG (e.g. 16)
   -v, --version         Print package version
   -h, --help            Show this help message
 `;
 
-const BOOL_FLAGS = new Set(["fill", "help", "version"]);
+const BOOL_FLAGS = new Set(["fill", "help", "version", "frames"]);
 
 function readVersion(): string {
   const pkgPath = new URL("../package.json", import.meta.url);
@@ -209,6 +210,41 @@ async function main() {
       fs.writeFileSync(path.join(outDir, files.sheet), await encodePng(sheet));
     }
     encoded.manifest.files = files;
+    if (flags.frames) {
+      const ext = path.extname(absIn).toLowerCase();
+      const inBytes = new Uint8Array(fs.readFileSync(absIn));
+      let anim: { frames: Volume[]; durations?: number[]; clips?: NonNullable<SpriteStackManifest["frames"]>["clips"] };
+      if (ext === ".ase" || ext === ".aseprite") {
+        const a = await parseAsepriteFrames(inBytes, { name: vol.name, normals: wantNormals });
+        anim = { frames: a.frames, durations: a.durations, clips: a.tags.map((t) => ({ name: t.name, from: t.from, to: t.to, direction: t.direction, repeat: t.repeat })) };
+      } else if (ext === ".vox") {
+        anim = { frames: parseVoxFrames(inBytes, { name: vol.name, normals: wantNormals }).frames };
+      } else {
+        throw new Error("--frames needs an animated .aseprite/.ase or .vox input");
+      }
+      const frameFiles: NonNullable<SpriteStackManifest["frames"]>["files"] = [];
+      for (let i = 0; i < anim.frames.length; i++) {
+        const fe = encodeStrip(anim.frames[i], { normals: wantNormals, materials: true, emissive: true });
+        const base = `${vol.name}_f${i}`;
+        const ff: (typeof frameFiles)[number] = { slices: `${base}_slices.png` };
+        fs.writeFileSync(path.join(outDir, ff.slices), await encodePng(fe.slices));
+        if (fe.normals) { ff.normals = `${base}_normals.png`; fs.writeFileSync(path.join(outDir, ff.normals), await encodePng(fe.normals)); }
+        if (fe.materials) { ff.materials = `${base}_materials.png`; fs.writeFileSync(path.join(outDir, ff.materials), await encodePng(fe.materials)); }
+        if (fe.emissive) { ff.emissive = `${base}_emissive.png`; fs.writeFileSync(path.join(outDir, ff.emissive), await encodePng(fe.emissive)); }
+        frameFiles.push(ff);
+      }
+      // Frame 0 is also the manifest's main strip so readers without animation support still work.
+      const m0 = encodeStrip(anim.frames[0], { normals: false }).manifest;
+      Object.assign(encoded.manifest, { size: m0.size, slices: m0.slices, pivot: m0.pivot, offset: m0.offset, voxels: m0.voxels, colors: m0.colors });
+      // The single-frame strips written above are superseded by frame 0's files.
+      for (const k of ["slices", "normals", "materials", "emissive"] as const) {
+        const f = files[k];
+        if (f) fs.rmSync(path.join(outDir, f), { force: true });
+      }
+      encoded.manifest.files = { ...frameFiles[0], ...(files.sheet ? { sheet: files.sheet } : {}) };
+      encoded.manifest.frames = { files: frameFiles, ...(anim.durations ? { durations: anim.durations } : {}), ...(anim.clips?.length ? { clips: anim.clips } : {}) };
+      process.stdout.write(`wrote ${frameFiles.length} animation frames\n`);
+    }
     const manifestName = `${vol.name}.stack.json`;
     fs.writeFileSync(path.join(outDir, manifestName), JSON.stringify(encoded.manifest, null, 2) + "\n");
     const colorUnit = vol.palCount === 1 ? "color" : "colors";

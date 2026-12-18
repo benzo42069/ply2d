@@ -362,18 +362,14 @@ function rasterSlicePlane(
           }
           if (spec === 0) {
             buf32[idx] = celLut[pIdx * 5 + band];
-          } else if (graded) {
-            // Glint first, then grade, so ramps/tints apply to highlights too (rare pixels; no LUT).
-            const cel = band === 3 ? b3 : band === 2 ? b2 : band === 1 ? b1 : b0;
-            const po = pIdx * 3;
-            buf32[idx] = sh.grade!(palRgb[po] * cel + spec, palRgb[po + 1] * cel + spec * 0.98, palRgb[po + 2] * cel + spec * 1.02, band) >>> 0;
           } else {
+            // Rare glint pixels skip the LUT: classic math, or glint-then-grade for graded models.
             const cel = band === 3 ? b3 : band === 2 ? b2 : band === 1 ? b1 : b0;
             const po = pIdx * 3;
-            const rr = Math.min(255, Math.max(0, (palRgb[po] * cel + spec + 0.5) | 0));
-            const gg = Math.min(255, Math.max(0, (palRgb[po + 1] * cel + spec * 0.98 + 0.5) | 0));
-            const bb = Math.min(255, Math.max(0, (palRgb[po + 2] * cel + spec * 1.02 + 0.5) | 0));
-            buf32[idx] = (0xff000000 | (bb << 16) | (gg << 8) | rr) >>> 0;
+            const fr = palRgb[po] * cel + spec, fg = palRgb[po + 1] * cel + spec * 0.98, fb = palRgb[po + 2] * cel + spec * 1.02;
+            buf32[idx] = graded
+              ? sh.grade!(fr, fg, fb, band) >>> 0
+              : (0xff000000 | (Math.min(255, Math.max(0, (fb + 0.5) | 0)) << 16) | (Math.min(255, Math.max(0, (fg + 0.5) | 0)) << 8) | Math.min(255, Math.max(0, (fr + 0.5) | 0))) >>> 0;
           }
           emiBuf[idx] = 0;
         }

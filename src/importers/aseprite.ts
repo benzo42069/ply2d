@@ -28,13 +28,32 @@ interface RawCel {
   pixels: Uint8Array;
 }
 
-/**
- * Parse an Aseprite `.ase` / `.aseprite` file, turning each visible layer (bottom-to-top)
- * into a Z slice of a `Volume`. Supports 32-bit RGBA, 16-bit grayscale, 8-bit indexed,
- * raw & zlib-compressed cels, and linked cels.
- */
-export async function parseAseprite(input: Uint8Array | ArrayBuffer, opts: ParseAsepriteOptions = {}): Promise<Volume> {
-  const bytes = input instanceof Uint8Array ? input : new Uint8Array(input);
+/** An Aseprite animation tag (a named frame range, e.g. "walk"). */
+export interface AsepriteTag {
+  name: string;
+  from: number;
+  to: number;
+  direction: "forward" | "reverse" | "pingpong" | "pingpong_reverse";
+  /** Times to repeat (0 = forever, Aseprite 1.3+). */
+  repeat: number;
+}
+
+interface AseFile {
+  width: number;
+  height: number;
+  colorDepth: number;
+  transparentIndex: number;
+  layers: Array<{ name: string; visible: boolean; isImage: boolean; opacity: number }>;
+  palette: Uint8ClampedArray;
+  frameCels: Array<Map<number, RawCel>>;
+  durations: number[];
+  tags: AsepriteTag[];
+  frameCount: number;
+}
+
+const TAG_DIRS: AsepriteTag["direction"][] = ["forward", "reverse", "pingpong", "pingpong_reverse"];
+
+async function readAseprite(bytes: Uint8Array, lastFrame: number): Promise<AseFile> {
   if (!isAsepriteBytes(bytes)) {
     throw new Error("Invalid Aseprite header (expected magic 0xA5E0)");
   }
@@ -43,27 +62,30 @@ export async function parseAseprite(input: Uint8Array | ArrayBuffer, opts: Parse
   const width = dv.getUint16(8, true);
   const height = dv.getUint16(10, true);
   const colorDepth = dv.getUint16(12, true);
+  const headerSpeed = dv.getUint16(16, true);
   const transparentIndex = bytes[28];
-  const targetFrame = opts.frame ?? 0;
-
-  if (targetFrame < 0 || targetFrame >= frameCount) {
-    throw new RangeError(`Aseprite frame ${targetFrame} out of range (file has ${frameCount} frame(s))`);
+  if (lastFrame < 0 || lastFrame >= frameCount) {
+    throw new RangeError(`Aseprite frame ${lastFrame} out of range (file has ${frameCount} frame(s))`);
   }
   if (colorDepth !== 32 && colorDepth !== 16 && colorDepth !== 8) {
     throw new Error(`Unsupported Aseprite color depth: ${colorDepth}`);
   }
 
-  const layers: Array<{ name: string; visible: boolean; isImage: boolean; opacity: number }> = [];
+  const layers: AseFile["layers"] = [];
   const palette = new Uint8ClampedArray(256 * 4);
   const frameCels: Array<Map<number, RawCel>> = [];
+  const durations: number[] = [];
+  const tags: AsepriteTag[] = [];
 
   let off = 128;
-  for (let f = 0; f <= targetFrame; f++) {
+  for (let f = 0; f <= lastFrame; f++) {
     if (off + 16 > bytes.length) throw new Error(`Truncated Aseprite frame ${f}`);
     const frameBytes = dv.getUint32(off, true);
     const frameMagic = dv.getUint16(off + 4, true);
     if (frameMagic !== 0xf1fa) throw new Error(`Invalid Aseprite frame magic 0x${frameMagic.toString(16)}`);
     const oldChunks = dv.getUint16(off + 6, true);
+    const duration = dv.getUint16(off + 8, true);
+    durations.push(duration > 0 ? duration : headerSpeed > 0 ? headerSpeed : 100);
     const newChunks = dv.getUint32(off + 12, true);
     const numChunks = newChunks !== 0 ? newChunks : oldChunks;
     const frameEnd = off + frameBytes;
@@ -85,6 +107,19 @@ export async function parseAseprite(input: Uint8Array | ArrayBuffer, opts: Parse
         const nameLen = dv.getUint16(dStart + 16, true);
         const name = decoder.decode(bytes.subarray(dStart + 18, Math.min(dEnd, dStart + 18 + nameLen)));
         layers.push({ name, visible: (flags & 1) !== 0, isImage: layerType === 0, opacity });
+      } else if (cType === 0x2018 && dStart + 10 <= dEnd) {
+        // Tags: WORD count, 8 reserved, then per tag WORD from, WORD to, BYTE dir, WORD repeat,
+        // 6 reserved, 3 RGB, 1 extra, STRING name.
+        const nTags = dv.getUint16(dStart, true);
+        let p = dStart + 10;
+        for (let t = 0; t < nTags && p + 19 <= dEnd; t++) {
+          const from = dv.getUint16(p, true), to = dv.getUint16(p + 2, true);
+          const dir = bytes[p + 4], repeat = dv.getUint16(p + 5, true);
+          const nLen = dv.getUint16(p + 17, true);
+          const name = decoder.decode(bytes.subarray(p + 19, Math.min(dEnd, p + 19 + nLen)));
+          tags.push({ name, from, to, direction: TAG_DIRS[dir] ?? "forward", repeat });
+          p += 19 + nLen;
+        }
       } else if (cType === 0x2019 && dStart + 20 <= dEnd) {
         const first = dv.getUint32(dStart + 4, true);
         const last = dv.getUint32(dStart + 8, true);
@@ -141,17 +176,15 @@ export async function parseAseprite(input: Uint8Array | ArrayBuffer, opts: Parse
     frameCels.push(cels);
     off = frameEnd;
   }
+  return { width, height, colorDepth, transparentIndex, layers, palette, frameCels, durations, tags, frameCount };
+}
 
-  const keptLayerIndices: number[] = [];
-  for (let i = 0; i < layers.length; i++) {
-    if (layers[i].isImage && (opts.includeHidden || layers[i].visible)) keptLayerIndices.push(i);
-  }
+function frameVolume(file: AseFile, frame: number, keptLayerIndices: number[], name: string, normals: boolean): Volume {
+  const { width, height, colorDepth, transparentIndex, palette } = file;
   const h = keptLayerIndices.length;
-  if (h === 0) throw new Error("No visible image layers found in Aseprite file");
-
   const sw = width * h;
   const stripData = new Uint8ClampedArray(sw * height * 4);
-  const cels = frameCels[targetFrame];
+  const cels = file.frameCels[frame];
   const bpp = colorDepth >> 3;
 
   for (let z = 0; z < h; z++) {
@@ -190,7 +223,51 @@ export async function parseAseprite(input: Uint8Array | ArrayBuffer, opts: Parse
   }
 
   const strip: RgbaImage = { width: sw, height, data: stripData };
-  const vol = decodeStripVolume(strip, { name: opts.name ?? "aseprite", w: width, l: height, h });
-  if (opts.normals ?? true) computeNormals(vol);
+  const vol = decodeStripVolume(strip, { name, w: width, l: height, h });
+  if (normals) computeNormals(vol);
   return vol;
+}
+
+function keptLayers(file: AseFile, includeHidden: boolean): number[] {
+  const kept: number[] = [];
+  for (let i = 0; i < file.layers.length; i++) {
+    if (file.layers[i].isImage && (includeHidden || file.layers[i].visible)) kept.push(i);
+  }
+  if (kept.length === 0) throw new Error("No visible image layers found in Aseprite file");
+  return kept;
+}
+
+/**
+ * Parse an Aseprite `.ase` / `.aseprite` file, turning each visible layer (bottom-to-top)
+ * into a Z slice of a `Volume`. Supports 32-bit RGBA, 16-bit grayscale, 8-bit indexed,
+ * raw & zlib-compressed cels, and linked cels. Imports one frame (`opts.frame`, default 0);
+ * use `parseAsepriteFrames` for animations.
+ */
+export async function parseAseprite(input: Uint8Array | ArrayBuffer, opts: ParseAsepriteOptions = {}): Promise<Volume> {
+  const bytes = input instanceof Uint8Array ? input : new Uint8Array(input);
+  const targetFrame = opts.frame ?? 0;
+  const file = await readAseprite(bytes, targetFrame);
+  return frameVolume(file, targetFrame, keptLayers(file, !!opts.includeHidden), opts.name ?? "aseprite", opts.normals ?? true);
+}
+
+/** Result of `parseAsepriteFrames`: ready to pass to `createFlipbook` from `ply2d/anim`. */
+export interface AsepriteFrames {
+  frames: Volume[];
+  /** Frame durations in milliseconds. */
+  durations: number[];
+  /** Named clips from Aseprite tags. */
+  tags: AsepriteTag[];
+}
+
+/** Parse every frame of an Aseprite file into volumes, with per-frame durations and tags. */
+export async function parseAsepriteFrames(input: Uint8Array | ArrayBuffer, opts: Omit<ParseAsepriteOptions, "frame"> = {}): Promise<AsepriteFrames> {
+  const bytes = input instanceof Uint8Array ? input : new Uint8Array(input);
+  if (!isAsepriteBytes(bytes)) throw new Error("Invalid Aseprite header (expected magic 0xA5E0)");
+  const count = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength).getUint16(6, true);
+  const file = await readAseprite(bytes, Math.max(0, count - 1));
+  const kept = keptLayers(file, !!opts.includeHidden);
+  const name = opts.name ?? "aseprite";
+  const frames: Volume[] = [];
+  for (let f = 0; f < file.frameCount; f++) frames.push(frameVolume(file, f, kept, `${name}#${f}`, opts.normals ?? true));
+  return { frames, durations: file.durations, tags: file.tags };
 }

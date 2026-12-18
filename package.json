@@ -79,6 +79,14 @@
       "types": "./dist/post.d.ts",
       "import": "./dist/post.js"
     },
+    "./anim": {
+      "types": "./dist/anim.d.ts",
+      "import": "./dist/anim.js"
+    },
+    "./edit": {
+      "types": "./dist/edit.d.ts",
+      "import": "./dist/edit.js"
+    },
     "./importers": {
       "types": "./dist/importers/index.d.ts",
       "import": "./dist/importers/index.js"

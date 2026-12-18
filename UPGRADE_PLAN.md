@@ -18,7 +18,7 @@ Branch: `upgrade/engine-v0.2`. One commit (or a few) per phase. Each phase ends 
 1. **No silent visual changes.** With default options, every existing render must stay
    byte-identical. Enforced by golden-image tests added in Phase 0. New looks are opt-in.
 2. **Keep the core small.** The `ply2d` entry (renderer, controller, full index) may grow by at most
-   0.8 KiB in total (raised from 0.5 KiB in Phase 2; reasons recorded in `bench/size-budget.json`). New features go in their own subpath exports (`ply2d/anim`, `ply2d/post`,
+   0.9 KiB in total (raised from 0.5 KiB in Phase 2 and to 0.9 KiB in Phase 4; reasons recorded in `bench/size-budget.json`). New features go in their own subpath exports (`ply2d/anim`, `ply2d/post`,
    `ply2d/worker`, …). Size budgets are enforced by a script.
 3. **No performance regressions.** Every benchmark case that does the same work as v0.1.1 must
    stay within 5%, measured with the interleaved A/B mode (`npm run bench -- --ab <v0.1.1 checkout>`)
@@ -127,31 +127,37 @@ fast path and general path agree for graded models; perf within budget.
 **Done when:** glow works in scene and controller; no cost when there are no emissive pixels; sparse and
 dense agree within 1/255; unit + golden tests.
 
-## Phase 4: Animation — `ply2d/anim` + importer upgrades
+## Phase 4: Animation — `ply2d/anim`, `ply2d/edit`, debris, frame import
 
-1. **Frame animation import.**
-   - Aseprite: `importAsepriteFrames(bytes)` → `{ frames: Volume[], durations: number[], tags }`
-     (reuses the parser; linked cels; tags give named clips like `walk`/`idle`).
-   - MagicaVoxel: animation frames from `nSHP` frame models and multi-model files → frames.
-   - Strip manifests: optional `frames` field in `ply2d-stack/1` (still backward compatible).
-   - CLI: `convert --frames` writes one strip per frame plus a manifest listing clips.
-2. **Flipbook player.** `createFlipbook({ frames, durations, clips, loop: "loop"|"once"|"pingpong" })`
-   → `update(dt)`, `play(clip)`, `current` volume, `onFrame`/`onEnd` events. Controller, React
-   (`frames` / `clip` props) and Scene entities accept a flipbook.
-3. **Timeline.** `createTimeline()` with keyframed tracks (yaw, pitch, roll, spread, x/y/z,
-   frame, any number), easing library, `seek`, `play`, events at time markers, chainable
-   `.to()` API. Works with controller and scene entities.
-4. **Runtime voxel edits.** `setVoxel`, `removeVoxel`, `carveSphere`, `paintSphere` on a
-   `Volume` via `editVolume(vol)`: grows the palette table as needed, recomputes bounds only for touched
-   slices/rows/columns, updates nearby normals and AO, invalidates lazy views and the cel LUT,
-   and exposes a `version` counter so caches can invalidate.
-5. **Voxel debris shatter.** `ply2d/fx` `createDebris(stage dims)`: `spawnFromVolume(vol, pose,
-   { count, impulse, origin })` pulls surface voxels into particles (position, velocity,
-   colour, life), gravity + ground bounce + friction, depth-tested 1px or 2px splat drawn after outlines.
-   Controller `shatter: "voxels"` mode; combined with `carveSphere` for real destruction.
+1. **Frame animation import.** `parseAsepriteFrames` → `{ frames, durations (ms; 0 → header speed),
+   tags (name/from/to/direction/repeat) }` with linked cels; `parseVoxFrames` → frames from `nSHP` model
+   keys and `nTRN` transform keys (held until the next key), or one frame per model for files without a
+   scene graph; all frames share one bounding box. `parseVox`/`parseAseprite` single-frame output is
+   unchanged. `loadFrames(source)` in `ply2d/importers` (aseprite, vox, manifest with `frames`, else one
+   frame). Manifest `frames: { files[], durations?, clips? }` (frame 0 is also `files`, so older readers
+   still work). CLI `convert --frames`.
+2. **Flipbook** (`createFlipbook`): per-frame durations, clips with forward/reverse/pingpong/
+   pingpong_reverse and repeat counts, speed, pause/seek, `onFrame`/`onEnd`, bounded catch-up on huge dt.
+3. **Timeline** (`createTimeline`): chained `.to()` tweens on any numeric property, GSAP-style positions
+   (`<`, `>`, `+=`, `-=`, absolute), 17 easings + `steps(n)`, events/calls/listeners, `wait`, loop count,
+   yoyo, `seek` (evaluates full state, no events), deterministic under any dt slicing;
+   `controllerTarget(ctrl)` exposes yaw/pitch/roll/spread as tween properties.
+4. **`FrameSource`** (core type): controller `frames` option (advanced each frame, paused when
+   off-screen / `paused` / reduced motion), scene entity `frames` (drawn live; the game loop advances it),
+   React `frames` prop and `useFlipbook(src, { clip })` (loaders + `ply2d/anim` lazy).
+5. **Runtime voxel edits — `ply2d/edit`** (`editVolume(vol)`): `get/set/remove/carveSphere/fillSphere/
+   paintSphere`, `commit()` updates bounds, normals (`computeNormals(vol, region)`) and AO
+   (`computeAO(vol, opts, region)`) only for the edited region, grows/widens palette and id arrays, resets
+   lazy views and the colour LUT, bumps `volume.version` (scene shadow bakes key on it). Verified by
+   rendering edited volumes byte-identically to volumes rebuilt from scratch.
+6. **Voxel debris — `ply2d/fx` `createDebris`**: pooled particles with gravity, ground bounce, friction,
+   lifetime (blink-out), seeded jitter; `spawnVoxels(removed, pose, { origin, impulse })` turns carved
+   voxels into debris; depth-tested 1px/2px draw. *Deviation:* no built-in controller
+   `shatter: "voxels"` mode (it would pull edit + debris into the controller bundle); the playground shows
+   the recipe instead.
 
-**Done when:** multi-frame `.aseprite` and `.vox` fixtures play back; timeline is deterministic in tests;
-edits keep the renderer watertight (hole checker from check_runtime); debris is stable for 10k steps.
+**Done when:** multi-frame `.aseprite` and `.vox` fixtures import and play back; timeline deterministic;
+edits render identically to rebuilt volumes; debris deterministic and depth-tested.
 
 ## Phase 5: Performance
 

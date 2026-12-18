@@ -310,21 +310,30 @@ export function decodeAtlasPart(atlasImages: AtlasImages, rigMeta: RigAtlasMeta,
   });
 }
 
+/** Inclusive voxel-space box used for partial updates (clamped to the volume). */
+export interface VoxelRegion { x0: number; y0: number; z0: number; x1: number; y1: number; z1: number }
+
 /**
  * Estimate crisp outward 3D unit normals per occupied voxel by blending 6-neighbor gradients
  * with a 3x3x3 Sobel kernel, storing quantized Int8 triples on `vol.vNorm`.
  */
-export function computeNormals(vol: Volume): Volume {
+export function computeNormals(vol: Volume, region?: VoxelRegion): Volume {
   const { w, l, h, strideZ, voxId, occCount } = vol;
-  const vNorm = new Int8Array((occCount + 1) * 3);
+  // With a region, only voxels inside it are recomputed, in the existing array (grown if needed).
+  const keep = region && vol.vNorm && vol.vNorm.length >= (occCount + 1) * 3 ? vol.vNorm : null;
+  const vNorm = keep ?? new Int8Array((occCount + 1) * 3);
+  if (region && vol.vNorm && !keep) vNorm.set(vol.vNorm);
+  const rx0 = region ? Math.max(0, region.x0) : 0, rx1 = region ? Math.min(w - 1, region.x1) : w - 1;
+  const ry0 = region ? Math.max(0, region.y0) : 0, ry1 = region ? Math.min(l - 1, region.y1) : l - 1;
+  const rz0 = region ? Math.max(0, region.z0) : 0, rz1 = region ? Math.min(h - 1, region.z1) : h - 1;
   const at = (x: number, y: number, z: number): number =>
     x >= 0 && x < w && y >= 0 && y < l && z >= 0 && z < h && voxId[z * strideZ + y * w + x] !== 0 ? 1 : 0;
 
-  for (let z = 0; z < h; z++) {
+  for (let z = rz0; z <= rz1; z++) {
     const zB = z * strideZ;
-    for (let y = 0; y < l; y++) {
+    for (let y = ry0; y <= ry1; y++) {
       const rB = zB + y * w;
-      for (let x = 0; x < w; x++) {
+      for (let x = rx0; x <= rx1; x++) {
         const sid = voxId[rB + x];
         if (!sid) continue;
         const gnx = at(x - 1, y, z) - at(x + 1, y, z);

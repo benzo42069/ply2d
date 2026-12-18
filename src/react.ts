@@ -25,6 +25,7 @@ import {
   type SpriteStackPose,
 } from "./controller.js";
 import {
+  loadFrames,
   loadVolume,
   type LoadVolumeOptions,
   type VolumeFormat,
@@ -49,6 +50,7 @@ import type {
   RgbaImage,
   RigPartMeta,
   RigPartState,
+  FrameSource,
   ShadingModel,
   ShadowInstance,
   Stage,
@@ -221,11 +223,64 @@ function useLazyModule<T>(needed: boolean, current: () => T | null, load: () => 
   return mod;
 }
 
+/** Result of `useFlipbook`. */
+export interface UseFlipbookResult {
+  /** The flipbook once frames are loaded (pass it to `<SpriteStack frames>`). */
+  flipbook: import("./anim.js").Flipbook | null;
+  status: VolumeLoadStatus;
+  error: Error | null;
+}
+
+/**
+ * Load an animated `.aseprite`, `.vox` or `ply2d-stack/1` manifest with frames into a flipbook
+ * (`ply2d/anim` loads on demand). Changing `clip` plays that clip.
+ *
+ * @example
+ * const { flipbook } = useFlipbook("/sprites/hero.aseprite", { clip: running ? "run" : "idle" });
+ * return <SpriteStack frames={flipbook} scale={6} />;
+ */
+export function useFlipbook(
+  source: VolumeSource | null | undefined,
+  options: Omit<LoadVolumeOptions, "signal"> & { clip?: string | null; autoplay?: boolean; speed?: number } = {},
+): UseFlipbookResult {
+  const [state, setState] = useState<UseFlipbookResult>({ flipbook: null, status: source ? "loading" : "idle", error: null });
+  const optsRef = useRef(options);
+  optsRef.current = options;
+  const loadKey = JSON.stringify([options.format, options.normals, options.name, options.resolution, options.colors]);
+  useEffect(() => {
+    if (!source) { setState({ flipbook: null, status: "idle", error: null }); return; }
+    const ac = new AbortController();
+    setState((prev) => ({ flipbook: prev.flipbook, status: "loading", error: null }));
+    const { clip, autoplay, speed, ...loadOpts } = optsRef.current;
+    Promise.all([loadFrames(source, { ...loadOpts, signal: ac.signal }), import("./anim.js")])
+      .then(([data, anim]) => {
+        if (ac.signal.aborted) return;
+        const hasClip = !!clip && data.clips.some((c) => c.name === clip);
+        const fb = anim.createFlipbook({ ...data, clip: hasClip ? clip! : undefined, autoplay, speed });
+        setState({ flipbook: fb, status: "ready", error: null });
+      })
+      .catch((err: unknown) => {
+        if (ac.signal.aborted) return;
+        setState({ flipbook: null, status: "error", error: err instanceof Error ? err : new Error(String(err)) });
+      });
+    return () => ac.abort();
+  }, [source, loadKey]);
+  const fb = state.flipbook;
+  useEffect(() => {
+    if (!fb || options.clip === undefined) return;
+    if (options.clip === null || fb.clips.some((c) => c.name === options.clip)) fb.play(options.clip);
+  }, [fb, options.clip]);
+  useEffect(() => { if (fb && options.speed !== undefined) fb.speed = options.speed; }, [fb, options.speed]);
+  return state;
+}
+
 /** Props for `<SpriteStack />`. Mirrors `createSpriteStack` options with declarative loading. */
 export interface SpriteStackProps
   extends Omit<CanvasHTMLAttributes<HTMLCanvasElement>, "children" | "onError" | "onLoad"> {
   /** URL, binary buffer, `Blob`, `RgbaImage`, or pre-decoded `Volume`. */
   src?: VolumeSource | null;
+  /** Animated frames (e.g. from `useFlipbook` or `createFlipbook`); drawn instead of `src` when set. */
+  frames?: FrameSource | null;
   /** Required when `src` is a raw horizontal PNG slice strip without a `.stack.json` manifest. */
   slices?: number;
   /** Optional companion maps (`normals`, `materials`, `emissive`) for raw slice strips. */
@@ -313,6 +368,7 @@ export const SpriteStack = /* @__PURE__ */ forwardRef<SpriteStackHandle, SpriteS
   function SpriteStack(props, forwardedRef) {
     const {
       src,
+      frames,
       slices,
       maps,
       importOptions,
@@ -422,6 +478,7 @@ export const SpriteStack = /* @__PURE__ */ forwardRef<SpriteStackHandle, SpriteS
       if (!canvas) return;
       const ctrl = createSpriteStack(canvas, {
         volume,
+        frames: frames ?? null,
         yaw: yaw ?? defaultYaw,
         pitch: pitch ?? defaultPitch,
         roll: roll ?? defaultRoll,
@@ -456,7 +513,8 @@ export const SpriteStack = /* @__PURE__ */ forwardRef<SpriteStackHandle, SpriteS
 
     useEffect(() => {
       ctrlRef.current?.update({
-        volume,
+        volume: frames ? frames.volume : volume,
+        frames: frames ?? null,
         yaw,
         pitch,
         roll,
@@ -480,7 +538,7 @@ export const SpriteStack = /* @__PURE__ */ forwardRef<SpriteStackHandle, SpriteS
         postProcess: post,
       });
     }, [
-      volume, yaw, pitch, roll, autoSpin, interactive, size, scale, squash,
+      volume, frames, yaw, pitch, roll, autoSpin, interactive, size, scale, squash,
       spacing, spread, outline, shadow, background, lightDir, planeHysteresis,
       paused, pauseOffscreen, reducedMotion, shadingModel, aoFlag, aoKey, aoVersion, post,
     ]);

@@ -1,6 +1,7 @@
 import { clamp } from "./math.js";
 import { DEFAULT_SHADING } from "./raster.js";
 import type { Color3, ShadingModel, Volume } from "./types.js";
+import type { VoxelRegion } from "./volume.js";
 
 export { DEFAULT_SHADING };
 
@@ -143,11 +144,21 @@ export interface AOOptions {
  * A voxel on a flat open face has about 17 of 26 neighbours filled at radius 1 and stays unshaded.
  * Mutates and returns `vol` (like `computeNormals`); call again after editing voxels.
  */
-export function computeAO(vol: Volume, { radius = 1, maxLevel = 2, strength = 1, ground = true }: AOOptions = {}): Volume {
+export function computeAO(vol: Volume, opts: AOOptions = {}, region?: VoxelRegion): Volume {
+  const { radius = 1, maxLevel = 2, strength = 1, ground = true } = opts;
   const { w, l, h, strideZ, voxId, occCount } = vol;
   const r = radius === 2 ? 2 : 1;
   const total = (2 * r + 1) ** 3 - 1;
-  const vAO = new Uint8Array(occCount + 1);
+  // With a region, only voxels inside it are recomputed, keeping the rest of the existing levels.
+  let vAO: Uint8Array;
+  if (region && vol.vAO) {
+    vAO = vol.vAO.length >= occCount + 1 ? vol.vAO : (() => { const g = new Uint8Array(occCount + 1); g.set(vol.vAO!); return g; })();
+  } else {
+    vAO = new Uint8Array(occCount + 1);
+  }
+  const rx0 = region ? Math.max(0, region.x0) : 0, rx1 = region ? Math.min(w - 1, region.x1) : w - 1;
+  const ry0 = region ? Math.max(0, region.y0) : 0, ry1 = region ? Math.min(l - 1, region.y1) : l - 1;
+  const rz0 = region ? Math.max(0, region.z0) : 0, rz1 = region ? Math.min(h - 1, region.z1) : h - 1;
   // Fraction of neighbours filled for a voxel on a flat open face (the half-space below plus its
   // own layer). Each further 1/26 of the neighbourhood (one more blocked neighbour at radius 1)
   // adds a level at strength 1.
@@ -158,12 +169,13 @@ export function computeAO(vol: Volume, { radius = 1, maxLevel = 2, strength = 1,
     if (x < 0 || y < 0 || x >= w || y >= l || z >= h) return 0;
     return voxId[z * strideZ + y * w + x] !== 0 ? 1 : 0;
   };
-  for (let z = 0; z < h; z++) {
-    for (let y = 0; y < l; y++) {
+  for (let z = rz0; z <= rz1; z++) {
+    for (let y = ry0; y <= ry1; y++) {
       const row = z * strideZ + y * w;
-      for (let x = 0; x < w; x++) {
+      for (let x = rx0; x <= rx1; x++) {
         const sid = voxId[row + x];
         if (!sid) continue;
+        vAO[sid] = 0;
         // Fully enclosed voxels are never visible; skip the neighbourhood scan.
         if (x > 0 && y > 0 && z > 0 && x < w - 1 && y < l - 1 && z < h - 1 &&
             voxId[row + x - 1] && voxId[row + x + 1] && voxId[row + x - w] && voxId[row + x + w] &&
@@ -183,5 +195,6 @@ export function computeAO(vol: Volume, { radius = 1, maxLevel = 2, strength = 1,
     }
   }
   vol.vAO = vAO;
+  vol._aoOpts = { radius: r as 1 | 2, maxLevel: maxLevel as 1 | 2 | 3, strength, ground };
   return vol;
 }

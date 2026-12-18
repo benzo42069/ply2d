@@ -1,23 +1,23 @@
 {
   "core-renderer": {
     "baseline": 9664,
-    "limit": 10484,
-    "note": "Phase 2: ply2d-entry allowance set to +0.8 KiB (from +0.5). Measured growth over v0.1.1 after Phase 2: core-renderer +0.48, core+cache +0.74, controller +0.58, index-all +0.59 KiB, from Phase 1 fixes (blit metadata path beside the verbatim legacy loops, baked shadow splats) and Phase 2 core hooks (shading model, separate AO loops keeping matte fast paths at full speed). Later phases add only subpaths."
+    "limit": 10586,
+    "note": "Phase 2: ply2d-entry allowance +0.8 KiB (from +0.5); Phase 4: +0.9 KiB, because computeNormals(vol, region) (partial normals for ply2d/edit) and FrameSource support add ~0.1 KiB to core+cache. Measured growth over v0.1.1 after Phase 2: core-renderer +0.48, core+cache +0.74, controller +0.58, index-all +0.59 KiB, from Phase 1 fixes (blit metadata path beside the verbatim legacy loops, baked shadow splats) and Phase 2 core hooks (shading model, separate AO loops keeping matte fast paths at full speed). Later phases add only subpaths."
   },
   "core+cache": {
     "baseline": 10731,
-    "limit": 11551,
-    "note": "Phase 2: ply2d-entry allowance set to +0.8 KiB (from +0.5). Measured growth over v0.1.1 after Phase 2: core-renderer +0.48, core+cache +0.74, controller +0.58, index-all +0.59 KiB, from Phase 1 fixes (blit metadata path beside the verbatim legacy loops, baked shadow splats) and Phase 2 core hooks (shading model, separate AO loops keeping matte fast paths at full speed). Later phases add only subpaths."
+    "limit": 11653,
+    "note": "Phase 2: ply2d-entry allowance +0.8 KiB (from +0.5); Phase 4: +0.9 KiB, because computeNormals(vol, region) (partial normals for ply2d/edit) and FrameSource support add ~0.1 KiB to core+cache. Measured growth over v0.1.1 after Phase 2: core-renderer +0.48, core+cache +0.74, controller +0.58, index-all +0.59 KiB, from Phase 1 fixes (blit metadata path beside the verbatim legacy loops, baked shadow splats) and Phase 2 core hooks (shading model, separate AO loops keeping matte fast paths at full speed). Later phases add only subpaths."
   },
   "controller": {
     "baseline": 8194,
-    "limit": 9014,
-    "note": "Phase 2: ply2d-entry allowance set to +0.8 KiB (from +0.5). Measured growth over v0.1.1 after Phase 2: core-renderer +0.48, core+cache +0.74, controller +0.58, index-all +0.59 KiB, from Phase 1 fixes (blit metadata path beside the verbatim legacy loops, baked shadow splats) and Phase 2 core hooks (shading model, separate AO loops keeping matte fast paths at full speed). Later phases add only subpaths."
+    "limit": 9116,
+    "note": "Phase 2: ply2d-entry allowance +0.8 KiB (from +0.5); Phase 4: +0.9 KiB, because computeNormals(vol, region) (partial normals for ply2d/edit) and FrameSource support add ~0.1 KiB to core+cache. Measured growth over v0.1.1 after Phase 2: core-renderer +0.48, core+cache +0.74, controller +0.58, index-all +0.59 KiB, from Phase 1 fixes (blit metadata path beside the verbatim legacy loops, baked shadow splats) and Phase 2 core hooks (shading model, separate AO loops keeping matte fast paths at full speed). Later phases add only subpaths."
   },
   "index-all": {
     "baseline": 14044,
-    "limit": 14864,
-    "note": "Phase 2: ply2d-entry allowance set to +0.8 KiB (from +0.5). Measured growth over v0.1.1 after Phase 2: core-renderer +0.48, core+cache +0.74, controller +0.58, index-all +0.59 KiB, from Phase 1 fixes (blit metadata path beside the verbatim legacy loops, baked shadow splats) and Phase 2 core hooks (shading model, separate AO loops keeping matte fast paths at full speed). Later phases add only subpaths."
+    "limit": 14966,
+    "note": "Phase 2: ply2d-entry allowance +0.8 KiB (from +0.5); Phase 4: +0.9 KiB, because computeNormals(vol, region) (partial normals for ply2d/edit) and FrameSource support add ~0.1 KiB to core+cache. Measured growth over v0.1.1 after Phase 2: core-renderer +0.48, core+cache +0.74, controller +0.58, index-all +0.59 KiB, from Phase 1 fixes (blit metadata path beside the verbatim legacy loops, baked shadow splats) and Phase 2 core hooks (shading model, separate AO loops keeping matte fast paths at full speed). Later phases add only subpaths."
   },
   "scene": {
     "baseline": 7202,
@@ -26,7 +26,8 @@
   },
   "fx": {
     "baseline": 2060,
-    "limit": 2369
+    "limit": 3260,
+    "note": "Phase 4: createDebris (voxel debris particles) adds ~0.96 KiB to ply2d/fx."
   },
   "rig": {
     "baseline": 5064,
@@ -34,8 +35,8 @@
   },
   "react": {
     "baseline": 21042,
-    "limit": 24442,
-    "note": "Measured as initial load (lazy chunks excluded) since Phase 3. Growth over v0.1.1 (+2.9 KiB): SpriteScene bundles the scene fixes (+1.9), core changes (+0.6), lazy-loading glue for shading/ao/glow (+0.4). ply2d/shading and ply2d/post load on demand."
+    "limit": 25242,
+    "note": "Measured as initial load (lazy chunks excluded) since Phase 3. Growth over v0.1.1 (+2.9 KiB): SpriteScene bundles the scene fixes (+1.9), core changes (+0.6), lazy-loading glue for shading/ao/glow (+0.4). ply2d/shading and ply2d/post load on demand. Phase 4: frames prop + useFlipbook hook (+0.6 KiB); ply2d/anim loads lazily."
   },
   "importers": {
     "baseline": 20243,
@@ -43,11 +44,20 @@
   },
   "shading": {
     "baseline": 1505,
-    "limit": 1731
+    "limit": 1835,
+    "note": "Phase 4: computeAO(vol, opts, region) partial updates for ply2d/edit (+0.13 KiB)."
   },
   "post": {
     "baseline": 2616,
     "limit": 3008
   },
-  "_method": "esbuild minify, browser, react external; gzip -9 of the entry chunk plus its static imports (dynamic imports excluded). Baselines re-measured on v0.1.1 with this method in Phase 3."
+  "_method": "esbuild minify, browser, react external; gzip -9 of the entry chunk plus its static imports (dynamic imports excluded). Baselines re-measured on v0.1.1 with this method in Phase 3.",
+  "anim": {
+    "baseline": 2459,
+    "limit": 2828
+  },
+  "edit": {
+    "baseline": 3723,
+    "limit": 4281
+  }
 }

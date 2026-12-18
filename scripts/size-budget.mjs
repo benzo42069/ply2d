@@ -26,6 +26,7 @@ const OPTIONAL = {
   "shading": `export * from "./dist/shading.js";`,
   "post": `export * from "./dist/post.js";`,
   "anim": `export * from "./dist/anim.js";`,
+  "edit": `export * from "./dist/edit.js";`,
   "worker": `export * from "./dist/worker.js";`,
 };
 

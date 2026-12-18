@@ -31,6 +31,7 @@ export {
   bevelOccupancy,
   encodeStrip,
   type VolumeBuilder,
+  type VoxelRegion,
   type VoxelSample,
 } from "./volume.js";
 export {

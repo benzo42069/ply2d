@@ -54,6 +54,18 @@ function getScratch(stage: Stage): Scratch {
   return s;
 }
 
+// Grow-only padded scratch for the dense path, kept per stage.
+const padFor = new WeakMap<Scratch, { chans: Float32Array[]; t: Float32Array }>();
+function densePad(S: Scratch, n: number, line: number): { chans: Float32Array[]; t: Float32Array } {
+  let p = padFor.get(S);
+  if (!p || p.chans[0].length < n || p.t.length < line) {
+    const cap = Math.max(n, p ? p.chans[0].length : 0);
+    p = { chans: [new Float32Array(cap), new Float32Array(cap), new Float32Array(cap)], t: new Float32Array(Math.max(line, p ? p.t.length : 0)) };
+    padFor.set(S, p);
+  }
+  return p;
+}
+
 // 1D kernel equal to `passes` normalized box filters of width 2r+1 convolved together.
 const kernelCache = new Map<number, Float32Array>();
 function blurKernel(r: number, passes: number): Float32Array {
@@ -95,6 +107,8 @@ function boxBlur(ch: Float32Array, tmp: Float32Array, hw: number, x0: number, y0
 
 /**
  * Additive glow around emissive pixels (`stage.emiBuf`), and optionally around very bright pixels.
+ * Only the stage's dirty rectangle is scanned for emissive pixels, so code that writes `emiBuf`
+ * directly must also call `stage.markDirty` (all ply2d drawing functions do).
  * Runs on the stage in place: half-res downsample of the glowing pixels, separable box blur, then an
  * additive composite inside the affected rectangle. Returns immediately when nothing glows, and
  * reuses scratch buffers per stage, so it allocates nothing per frame.
@@ -104,8 +118,9 @@ function boxBlur(ch: Float32Array, tmp: Float32Array, hw: number, x0: number, y0
  */
 export function applyBloom(stage: Stage, opts: BloomOptions = {}): void {
   const { aw, ah, buf32, emiBuf } = stage;
-  const radius = Math.max(1, opts.radius ?? 3);
-  const intensity = opts.intensity ?? 1;
+  const r0 = opts.radius ?? 3;
+  const radius = Number.isFinite(r0) ? Math.min(64, Math.max(1, r0)) : 3;
+  const intensity = Number.isFinite(opts.intensity) ? opts.intensity! : 1;
   const passes = Math.max(1, Math.min(4, Math.round(opts.passes ?? 2)));
   const threshold = opts.threshold;
   const levels = Math.max(0, Math.round(opts.levels ?? 0));
@@ -145,7 +160,7 @@ export function applyBloom(stage: Stage, opts: BloomOptions = {}): void {
   if (gx1 < gx0) return;
 
   const S = getScratch(stage);
-  const { hw, hh, r: R, g: G, b: B, t: T } = S;
+  const { hw, hh, r: R, g: G, b: B } = S;
   const hr = Math.max(1, Math.round(radius / 2));
   const reach = hr * passes + 1;
   const hx0 = Math.max(0, (gx0 >> 1) - reach), hy0 = Math.max(0, (gy0 >> 1) - reach);
@@ -196,21 +211,40 @@ export function applyBloom(stage: Stage, opts: BloomOptions = {}): void {
       }
     }
   } else {
-    // 3b. Dense: separable running-sum box blur over the working rectangle.
-    for (let y = hy0; y <= hy1; y++) {
-      const ho = y * hw;
-      for (let x = hx0; x <= hx1; x++) { R[ho + x] = 0; G[ho + x] = 0; B[ho + x] = 0; }
+    // 3b. Dense: separable running-sum box blur in a padded scratch grid that extends `reach` cells past
+    // the glowing area on every side, even beyond the stage, so light that leaves the stage on one pass
+    // can still come back on the next (identical to the sparse kernel splat, also at stage edges).
+    const ox = (gx0 >> 1) - reach, oy = (gy0 >> 1) - reach;
+    const pw = (gx1 >> 1) - (gx0 >> 1) + 1 + 2 * reach, ph = (gy1 >> 1) - (gy0 >> 1) + 1 + 2 * reach;
+    const P = densePad(S, pw * ph, Math.max(pw, ph));
+    const [PR, PG, PB] = P.chans;
+    PR.fill(0, 0, pw * ph); PG.fill(0, 0, pw * ph); PB.fill(0, 0, pw * ph);
+    for (let s2 = 0; s2 < nSrc; s2++) {
+      const j = src[s2], cy0 = (j / hw) | 0, cx0 = j - cy0 * hw;
+      const q = (cy0 - oy) * pw + (cx0 - ox);
+      PR[q] = sr[s2]; PG[q] = sg[s2]; PB[q] = sb[s2];
     }
-    for (let s2 = 0; s2 < nSrc; s2++) { const j = src[s2]; R[j] = sr[s2]; G[j] = sg[s2]; B[j] = sb[s2]; }
     for (let p = 0; p < passes; p++) {
-      for (const ch of S.chans) {
-        boxBlur(ch, T, hw, hx0, hy0, hx1, hy1, hr, true);
-        boxBlur(ch, T, hw, hx0, hy0, hx1, hy1, hr, false);
+      for (const ch of P.chans) {
+        boxBlur(ch, P.t, pw, 0, 0, pw - 1, ph - 1, hr, true);
+        boxBlur(ch, P.t, pw, 0, 0, pw - 1, ph - 1, hr, false);
       }
     }
-    for (let y = hy0; y <= hy1; y++) {
-      const ho = y * hw;
-      for (let x = hx0; x <= hx1; x++) if (R[ho + x] > 0.01 || G[ho + x] > 0.01 || B[ho + x] > 0.01) touched[nTouched++] = ho + x;
+    // Copy back the cells that land on the stage and carry visible light (relative to the output gain).
+    const cut = 0.25 / (1.6 + 0.9 * hr * passes);
+    for (let py = 0; py < ph; py++) {
+      const yy = oy + py;
+      if (yy < 0 || yy >= hh) continue;
+      for (let px = 0; px < pw; px++) {
+        const xx = ox + px;
+        if (xx < 0 || xx >= hw) continue;
+        const q = py * pw + px;
+        if (PR[q] <= cut && PG[q] <= cut && PB[q] <= cut) continue;
+        const j = yy * hw + xx;
+        R[j] = PR[q]; G[j] = PG[q]; B[j] = PB[q];
+        seen[j] = 1;
+        touched[nTouched++] = j;
+      }
     }
   }
 
@@ -252,16 +286,16 @@ export function applyBloom(stage: Stage, opts: BloomOptions = {}): void {
         r = Math.min(255, r + ar) | 0; g = Math.min(255, g + ag) | 0; b = Math.min(255, b + ab) | 0;
         buf32[i] = (0xff000000 | (b << 16) | (g << 8) | r) >>> 0;
       } else {
-        // Transparent or translucent background: the glow becomes coverage (non-premultiplied output).
+        // Translucent or transparent background: add the glow in premultiplied space (identical to the
+        // opaque path at a = 255) and let it add coverage. Output is non-premultiplied.
         const ga = Math.min(255, peak);
-        const na = Math.min(255, a + ga * (1 - a / 255));
+        const na = a + ga * (1 - a / 255);
         if (na <= 0) continue;
-        const wSrc = (a * (1 - ga / 255)) / na, wGlow = ga / na;
-        const gs = 255 / Math.max(1, peak);
-        r = Math.min(255, r * wSrc + ar * gs * wGlow) | 0;
-        g = Math.min(255, g * wSrc + ag * gs * wGlow) | 0;
-        b = Math.min(255, b * wSrc + ab * gs * wGlow) | 0;
-        buf32[i] = (((na | 0) << 24) | (b << 16) | (g << 8) | r) >>> 0;
+        const pa = a / 255, inv = 255 / na;
+        r = Math.min(255, (r * pa + ar) * inv) | 0;
+        g = Math.min(255, (g * pa + ag) * inv) | 0;
+        b = Math.min(255, (b * pa + ab) * inv) | 0;
+        buf32[i] = ((Math.min(255, Math.round(na)) << 24) | (b << 16) | (g << 8) | r) >>> 0;
       }
       if (x < fx0) fx0 = x;
       if (x > fx1) fx1 = x;

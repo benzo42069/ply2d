@@ -486,13 +486,17 @@ export function createScene(aw: number, ah: number, opts: SceneOptions = {}): Sc
       if (cachedList.length > 0) {
         cachedList.sort((a, b) => camera.depthOf(a.y, a.z) - camera.depthOf(b.y, b.z));
         const hasLive = liveList.length > 0;
+        // Once something in this frame may have set emissive flags (an emissive cached sprite, or a hook),
+        // later cached blits must clear the flags they cover or bloom would glow from the wrong sprite.
+        let emiDirty = !!onBeforeEntities;
         for (const e of cachedList) {
           if (!e.cache) continue;
           const sp = e.cache.get(e.yaw);
           const sx = q.originX + e.x;
           const sy = q.originY + e.y * camera.squash - e.z * camera.lift;
           const bd = camera.depthOf(e.y, e.z);
-          blitCachedSprite(stage, sp, sx, sy, bd, { ignoreZ: !hasLive });
+          blitCachedSprite(stage, sp, sx, sy, bd, { ignoreZ: !hasLive, writeMeta: emiDirty });
+          if (sp.hasEmissive) emiDirty = true;
           let rec = cachedDraws[cachedCount];
           if (!rec) { rec = { entity: e, sp, cx: 0, cy: 0, depth: 0 }; cachedDraws.push(rec); }
           rec.entity = e; rec.sp = sp; rec.cx = Math.round(sx); rec.cy = Math.round(sy); rec.depth = bd;

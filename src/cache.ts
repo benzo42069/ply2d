@@ -146,7 +146,7 @@ export function blitCachedSprite(
   x: number,
   y: number,
   baseDepth = 0,
-  { ignoreZ = false, id = 0 }: BlitCachedOptions = {},
+  { ignoreZ = false, id = 0, writeMeta = false }: BlitCachedOptions = {},
 ): void {
   const { aw, ah, buf32, zBuf, idBuf, emiBuf } = stage;
   const cx = Math.round(x), cy = Math.round(y);
@@ -155,7 +155,7 @@ export function blitCachedSprite(
   const { runCount, runs, px, dz } = sp;
   const flags = sp.flags;
   // Metadata (id/emissive) only needs writing when the caller asked for picking or the sprite glows.
-  const meta = flags !== undefined && (id !== 0 || sp.hasEmissive === true);
+  const meta = flags !== undefined && (id !== 0 || writeMeta || sp.hasEmissive === true);
   const inside = bx0 >= 0 && by0 >= 0 && bx1 < aw && by1 < ah;
   let off = 0;
   if (!meta) {

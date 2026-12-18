@@ -113,7 +113,14 @@ fast path and general path agree for graded models; perf within budget.
 - Hooks: controller `postProcess(stage)`, scene `postProcess`, React `glow` (bool | options) and
   `postProcess` props. React loads `ply2d/post` (and `ply2d/shading` for preset names / `ao`) lazily
   on first use, so its initial bundle only carries the glue.
-- Cost (640×360, this machine): 0 lights 0.01 ms, 1 light 0.13 ms, 20 lights 0.6 ms, 200 lights 2.1 ms.
+- Cost (640×360, this machine; the reviewer measured the same): with nothing glowing, 0.002 ms on an
+  empty stage but ~0.2 ms on a fully drawn one (the dirty-rectangle scan); 1 light 0.04–0.17 ms;
+  20 lights ~0.5 ms; 200 lights ~1.8–2.1 ms.
+- Review follow-up: the dense path blurs in a padded grid past the stage edges (sparse and dense now agree
+  everywhere, tested at edges and corners); translucent backgrounds composite in premultiplied space
+  (continuous with the opaque path); radius clamped to 1–64; scenes clear stale emissive flags under later
+  cached sprites (`BlitCachedOptions.writeMeta`); React lazy loads retry after a failed chunk and never
+  report errors after unmount.
 - Size script now measures the initial load (entry chunk + static imports, lazy chunks excluded) and
   baselines were re-measured on v0.1.1 with that method.
 

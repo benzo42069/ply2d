@@ -204,8 +204,9 @@ let shadingMod: ShadingMod | null = null;
 let postMod: PostMod | null = null;
 let shadingLoad: Promise<ShadingMod> | null = null;
 let postLoad: Promise<PostMod> | null = null;
-const loadShading = () => (shadingLoad ??= import("./shading.js").then((m) => (shadingMod = m)));
-const loadPost = () => (postLoad ??= import("./post.js").then((m) => (postMod = m)));
+// A failed load (e.g. a transient chunk error) is forgotten so the next use retries.
+const loadShading = () => (shadingLoad ??= import("./shading.js").then((m) => (shadingMod = m), (e) => { shadingLoad = null; throw e; }));
+const loadPost = () => (postLoad ??= import("./post.js").then((m) => (postMod = m), (e) => { postLoad = null; throw e; }));
 
 /** Returns the module once loaded (re-rendering the component when it arrives), else null. */
 function useLazyModule<T>(needed: boolean, current: () => T | null, load: () => Promise<T>, onError: (e: Error) => void): T | null {
@@ -214,7 +215,7 @@ function useLazyModule<T>(needed: boolean, current: () => T | null, load: () => 
   useEffect(() => {
     if (!needed || mod) return;
     let live = true;
-    load().then(() => { if (live) bump((n) => n + 1); }, (e: unknown) => onError(e instanceof Error ? e : new Error(String(e))));
+    load().then(() => { if (live) bump((n) => n + 1); }, (e: unknown) => { if (live) onError(e instanceof Error ? e : new Error(String(e))); });
     return () => { live = false; };
   }, [needed, mod]);
   return mod;
@@ -281,10 +282,15 @@ export interface SpriteStackProps
   /**
    * Ambient occlusion: `true` (or options) bakes it into the volume (re-baked when the options change),
    * `false` ignores any baked AO. Default: use AO only if the volume already has it. Baking mutates the
-   * volume, so components sharing one `Volume` object share its AO.
+   * volume, so components sharing one `Volume` object share its AO. Loads `ply2d/shading` on first use,
+   * so the first frames render without AO; call `computeAO` yourself before mounting to avoid that.
    */
   ao?: boolean | AOOptions;
-  /** Glow around emissive voxels: `true` for defaults, or `applyBloom` options. Loads `ply2d/post` on first use. */
+  /**
+   * Glow around emissive voxels: `true` for defaults, or `applyBloom` options. Loads `ply2d/post` on
+   * first use, so the first frames render without glow. For glow on the very first frame (e.g. before
+   * `toDataURL`), import `applyBloom` yourself and pass it via `postProcess`.
+   */
   glow?: boolean | BloomOptions;
   /** Custom stage post-processing, run after `glow`. */
   postProcess?: (stage: Stage) => void;

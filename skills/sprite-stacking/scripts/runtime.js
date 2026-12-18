@@ -1262,14 +1262,14 @@ function createTurntableCache(renderFn, { steps = 72, size = 128, anchorX = size
     }
   };
 }
-function blitCachedSprite(stage, sp, x, y, baseDepth = 0, { ignoreZ = false, id = 0 } = {}) {
+function blitCachedSprite(stage, sp, x, y, baseDepth = 0, { ignoreZ = false, id = 0, writeMeta = false } = {}) {
   const { aw, ah, buf32, zBuf, idBuf, emiBuf } = stage;
   const cx = Math.round(x), cy = Math.round(y);
   const bx0 = cx + sp.minDx, by0 = cy + sp.minDy, bx1 = cx + sp.maxDx, by1 = cy + sp.maxDy;
   if (sp.runCount === 0 || !(bx1 >= 0 && by1 >= 0 && bx0 < aw && by0 < ah)) return;
   const { runCount, runs, px, dz } = sp;
   const flags = sp.flags;
-  const meta = flags !== void 0 && (id !== 0 || sp.hasEmissive === true);
+  const meta = flags !== void 0 && (id !== 0 || writeMeta || sp.hasEmissive === true);
   const inside = bx0 >= 0 && by0 >= 0 && bx1 < aw && by1 < ah;
   let off = 0;
   if (!meta) {

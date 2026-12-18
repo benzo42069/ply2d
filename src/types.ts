@@ -267,6 +267,11 @@ export interface BlitCachedOptions {
    * (legacy behavior: cached pixels read as background).
    */
   id?: number;
+  /**
+   * Always write `idBuf`/`emiBuf` for every written pixel (clearing stale flags under the sprite),
+   * even when the sprite has no emissive pixels and `id` is 0. Default `false`.
+   */
+  writeMeta?: boolean;
 }
 
 export interface TurntableCache {

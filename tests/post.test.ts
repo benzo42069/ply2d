@@ -86,6 +86,69 @@ describe("applyBloom (ply2d/post)", () => {
     }
   });
 
+  it("sparse and dense agree at stage edges and corners too", () => {
+    const stageWith = (pts: Array<[number, number]>) => {
+      const st = createStage(40, 30);
+      st.clear(opaque);
+      for (const [x, y] of pts) st.setPixel(x, y, packRgba(255, 200, 120), 1, 128, 1);
+      return st;
+    };
+    for (const pts of [[[0, 15]], [[0, 0]], [[39, 29], [38, 29]], [[1, 1], [20, 0]]] as Array<Array<[number, number]>>) {
+      for (const o of [{ radius: 3 }, { radius: 8, passes: 4 }]) {
+        const a = stageWith(pts), b = stageWith(pts);
+        applyBloom(a, { ...o, mode: "sparse" });
+        applyBloom(b, { ...o, mode: "dense" });
+        let maxDiff = 0;
+        for (let i = 0; i < a.buf32.length; i++) {
+          const ca = unpackRgba(a.buf32[i]), cb = unpackRgba(b.buf32[i]);
+          for (let c = 0; c < 4; c++) maxDiff = Math.max(maxDiff, Math.abs(ca[c] - cb[c]));
+        }
+        expect(maxDiff, JSON.stringify({ pts, o })).toBeLessThanOrEqual(1);
+      }
+    }
+  });
+
+  it("translucent backgrounds blend continuously with opaque ones; bad radius values are clamped", () => {
+    const at = (alpha: number) => {
+      const st = createStage(16, 16);
+      st.clear(packRgba(40, 40, 200, alpha));
+      st.setPixel(8, 8, packRgba(255, 200, 120), 1, 128, 1);
+      applyBloom(st, { radius: 3 });
+      return unpackRgba(st.buf32[8 * 16 + 10]);
+    };
+    const a255 = at(255), a254 = at(254);
+    for (let c = 0; c < 3; c++) expect(Math.abs(a255[c] - a254[c])).toBeLessThanOrEqual(2);
+    for (const radius of [Infinity, NaN, -5, 1e9]) {
+      const st = createStage(16, 16);
+      st.clear(opaque);
+      st.setPixel(8, 8, packRgba(255, 200, 120), 1, 128, 1);
+      expect(() => applyBloom(st, { radius })).not.toThrow();
+    }
+  });
+
+  it("cached sprites in scenes never inherit stale emissive flags from sprites drawn earlier", () => {
+    const tower = makeTower(), crate = makeCrate();
+    const light = makeLight();
+    const cacheOf = (v: typeof tower) => createTurntableCache((st, a, ax, ay) => {
+      const M = rotZXY(a, 0, 0);
+      const [px, py] = v.pivot;
+      drawVolumeInverse(st, v, { M, bx: -(M[0] * px + M[1] * py), by: -(M[3] * px + M[4] * py), bz: 0 }, { originX: ax, originY: ay, light });
+    }, { size: 56, steps: 8 });
+    const s = createScene(64, 64, { background: opaque, shadows: false });
+    s.add({ id: "t", cache: cacheOf(tower), x: 0, y: -6 });
+    // the crate is drawn later (nearer) right on top of the tower's beacon
+    s.add({ id: "c", cache: cacheOf(crate), x: 0, y: 4, z: 16 });
+    s.render();
+    const st = s.stage;
+    let overlapEmissive = 0;
+    for (let i = 0; i < st.buf32.length; i++) {
+      // a pixel showing crate colours must not be flagged emissive
+      const [r, g, b] = unpackRgba(st.buf32[i]);
+      if (st.emiBuf[i] && r > 100 && g > 60 && g < 140 && b < 90) overlapEmissive++;
+    }
+    expect(overlapEmissive).toBe(0);
+  });
+
   it("controller and scene postProcess hooks run; cached emissive sprites glow in scenes", () => {
     const hook = vi.fn();
     const ctrl = createSpriteStack(document.createElement("canvas"), { volume: makeTower(), postProcess: hook, pauseOffscreen: false });

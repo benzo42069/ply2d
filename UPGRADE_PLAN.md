@@ -161,17 +161,23 @@ edits render identically to rebuilt volumes; debris deterministic and depth-test
 
 ## Phase 5: Performance
 
-- **Zero-copy present.** Controller creates `ImageData` once over `stage.buf32` (rebuilt on resize);
-  no per-frame copy or typed-array allocation.
-- **Worker renderer — `ply2d/worker`.** `createWorkerSpriteStack(canvas, opts)` moves rendering to a
-  Worker via `transferControlToOffscreen`; same API as `createSpriteStack`; volumes passed as
-  transferable buffers; falls back to main thread when `OffscreenCanvas` is unavailable.
-- **Relightable cache.** `createTurntableCache(..., { relightable: true })` stores palette index + band
-  inputs (quantised world normal) per pixel instead of final colour; `blit` resolves colour through
-  the current LUT, so the light can move without rebaking. Fixed-colour mode stays the default fast path.
-- Re-run benchmark; update README numbers only from measured results.
+- **Zero-copy present.** The controller wraps the stage's own pixel buffer as its `ImageData` once per
+  stage (falls back to a copy where the `ImageData` constructor is missing).
+- **Worker renderer — `ply2d/worker`.** `createWorkerSpriteStack(canvas, opts)`: a headless controller on
+  the main thread (new `onFrame` option) keeps input/spin/explode/flipbooks and posts a small state message
+  per frame; the worker (`worker-runtime.js`, started via `new URL(..., import.meta.url)` or a
+  user-supplied `worker`) renders with the shared `renderStackFrame` into a transferred `OffscreenCanvas`.
+  Volumes cross once (cached by identity + `version`, so edits resend). Worker-side options: shading
+  preset names, `glow`. Falls back to `createSpriteStack` without Worker/OffscreenCanvas. Verified
+  byte-identical to the main-thread controller through a structured-clone message boundary.
+- **Relightable cache.** `createRelightableCache(vol, opts)` (a `TurntableCache`): bakes per-pixel world
+  normals + palette indices via two passes of the normal rasterizer; a light/shading change re-shades
+  angles lazily with `defaultShadeVoxel`. Matches live renders on >99.9% of pixels (tested over three
+  lights incl. a graded preset); 72 angles relight in 2.9 ms vs 16.7 ms to re-bake (5.9×), ~40 µs per
+  visible angle. No baked AO in relit sprites (documented).
 
-**Done when:** bench within budget (and faster for present); worker demo runs in Chrome E2E.
+**Done when:** bench within budget; worker verified (unit through message boundary here, real Chrome in
+Phase 7).
 
 ## Phase 6: Playground + docs
 

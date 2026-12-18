@@ -87,6 +87,14 @@
       "types": "./dist/edit.d.ts",
       "import": "./dist/edit.js"
     },
+    "./worker": {
+      "types": "./dist/worker.d.ts",
+      "import": "./dist/worker.js"
+    },
+    "./worker-runtime": {
+      "types": "./dist/worker-runtime.d.ts",
+      "import": "./dist/worker-runtime.js"
+    },
     "./importers": {
       "types": "./dist/importers/index.d.ts",
       "import": "./dist/importers/index.js"

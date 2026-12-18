@@ -1,5 +1,5 @@
 import { rotZXY } from "./math.js";
-import { applyOutlines, drawProjectedShadow, drawVolumeInverse, makeLight } from "./raster.js";
+import { applyOutlines, defaultShadeVoxel, drawProjectedShadow, drawVolumeInverse, makeLight } from "./raster.js";
 import { createStage } from "./stage.js";
 import type {
   BlitCachedOptions,
@@ -294,4 +294,145 @@ export function renderSpriteSheet(
     }
   }
   return { width: outW, height: fs, data, frameSize: fs, directions };
+}
+
+// ---------------------------------------------------------------------------------------------
+// Relightable turntable cache: bake geometry once, re-shade when the light moves
+// ---------------------------------------------------------------------------------------------
+
+export interface RelightableCacheOptions {
+  steps?: number;
+  size?: number;
+  anchorX?: number;
+  anchorY?: number;
+  squash?: number;
+  lift?: number;
+  pitch?: number;
+  roll?: number;
+  outline?: boolean;
+  outlineOpts?: OutlineOptions;
+  /** Initial light (default `makeLight(undefined, squash)`). */
+  light?: Light;
+}
+
+export interface RelightableCache extends TurntableCache {
+  /** Current light; assign (or call `setLight`) to re-shade every cached angle lazily. */
+  light: Light;
+  setLight(light: Light): void;
+}
+
+interface GeoSlot {
+  base: SpanSprite;
+  /** Per pixel: palette index (relit pixels) or -1 for fixed colours (outline ink, creases). */
+  pal: Int32Array;
+  nx: Float32Array; ny: Float32Array; nz: Float32Array;
+  /** Per pixel material (0..3) | emissive << 2. */
+  mat: Uint8Array;
+  lightRev: number;
+}
+
+/**
+ * A turntable cache that keeps per-pixel world normals and palette indices instead of final colours,
+ * so the key light (direction, ambient, shading model) can change without re-rendering any angle:
+ * each angle is re-shaded lazily on its next `get` (cost ∝ its pixels). Works anywhere a
+ * `TurntableCache` does (scenes, `blitCachedSprite`). Baked AO is not applied, and normals are stored
+ * at 8-bit precision, so a few pixels on band boundaries can differ from a live render.
+ *
+ * @example
+ * const cache = createRelightableCache(car, { steps: 72, size: 96 });
+ * scene.add({ id: "car", volume: car, cache });
+ * cache.setLight(makeLight([0.4, -0.2, 0.8]));   // dawn → dusk without re-baking
+ */
+export function createRelightableCache(vol: Volume, opts: RelightableCacheOptions = {}): RelightableCache {
+  const steps = opts.steps ?? 72;
+  if (!Number.isInteger(steps) || steps < 1) throw new RangeError(`createRelightableCache steps must be a positive integer, got ${steps}`);
+  const size = opts.size ?? Math.max(32, Math.ceil(Math.hypot(vol.w, vol.l, vol.h)) + 12);
+  const anchorX = opts.anchorX ?? size >> 1, anchorY = opts.anchorY ?? Math.round(size * 0.5 + vol.h * 0.3);
+  const squash = opts.squash ?? 0.68, lift = opts.lift ?? 1;
+  const outline = opts.outline ?? true;
+  let light = opts.light ?? makeLight(undefined, squash);
+  let lightRev = 1;
+  const tau = Math.PI * 2;
+  const geoStage = createStage(size, size), colStage = createStage(size, size);
+  const slots: Array<GeoSlot | null> = new Array(steps).fill(null);
+  const palMap = new Map<number, number>();
+  for (let i = vol.palCount - 1; i >= 0; i--) palMap.set((vol.palRgb[i * 3] << 16) | (vol.palRgb[i * 3 + 1] << 8) | vol.palRgb[i * 3 + 2], i);
+  let hits = 0, misses = 0;
+  const slotOf = (a: number) => { let bi = Math.round((a % tau) * (steps / tau)) % steps; if (bi < 0) bi += steps; return bi; };
+  // Geometry pass: the shade callback records each pixel's exact world normal (keyed by a running id
+  // packed into the colour) plus material flags; colour pass: the raw palette colour.
+  let gN = new Float32Array(3 * 4096), gCount = 0;
+  const geoShade = (_r: number, _g: number, _b: number, wnx: number, wny: number, wnz: number, m: number, e: number) => {
+    if (gCount * 3 + 3 > gN.length) { const g2 = new Float32Array(gN.length * 2); g2.set(gN); gN = g2; }
+    gN[gCount * 3] = wnx; gN[gCount * 3 + 1] = wny; gN[gCount * 3 + 2] = wnz;
+    const id = gCount++;
+    // id < 2^21 fits in 21 bits; top byte keeps alpha non-zero and carries the flags.
+    return ((((0x80 | (m & 3) | (e << 2)) & 255) << 24) | (id & 0x1fffff)) >>> 0;
+  };
+  const colShade = (r: number, g: number, b: number) => ((255 << 24) | (b << 16) | (g << 8) | r) >>> 0;
+
+  const bake = (bi: number): GeoSlot => {
+    const yaw = (bi * tau) / steps;
+    const M = rotZXY(yaw, opts.pitch ?? 0, opts.roll ?? 0);
+    const [px, py, pz] = vol.pivot;
+    const inst = { M, partId: 1, bx: -(M[0] * px + M[1] * py + M[2] * pz), by: -(M[3] * px + M[4] * py + M[5] * pz), bz: -(M[6] * px + M[7] * py + M[8] * pz) };
+    const ctx = { originX: anchorX, originY: anchorY, squash, lift, light };
+    geoStage.clearFull(0); colStage.clearFull(0);
+    gCount = 0;
+    drawVolumeInverse(geoStage, vol, inst, { ...ctx, shadeFn: geoShade });
+    drawVolumeInverse(colStage, vol, inst, { ...ctx, shadeFn: colShade });
+    if (outline) applyOutlines(colStage, opts.outlineOpts);
+    colStage._dirtyAll = true;
+    const base = bakeSpanSprite(colStage, anchorX, anchorY, 0);
+    const n = base.px.length;
+    const slot: GeoSlot = { base, pal: new Int32Array(n), nx: new Float32Array(n), ny: new Float32Array(n), nz: new Float32Array(n), mat: new Uint8Array(n), lightRev: 0 };
+    let off = 0;
+    for (let r = 0; r < base.runCount; r++) {
+      const dy = base.runs[r * 3], dx = base.runs[r * 3 + 1], len = base.runs[r * 3 + 2];
+      const row = (anchorY + dy) * size + anchorX + dx;
+      for (let k = 0; k < len; k++, off++) {
+        const g = geoStage.buf32[row + k];
+        const c = base.px[off];
+        const pidx = palMap.get(((c & 255) << 16) | (((c >>> 8) & 255) << 8) | ((c >>> 16) & 255));
+        if (!(g >>> 24) || pidx === undefined) { slot.pal[off] = -1; continue; } // ink, crease or shadow: fixed colour
+        slot.pal[off] = pidx;
+        const gid = g & 0x1fffff;
+        slot.nx[off] = gN[gid * 3]; slot.ny[off] = gN[gid * 3 + 1]; slot.nz[off] = gN[gid * 3 + 2];
+        slot.mat[off] = (g >>> 24) & 7;
+      }
+    }
+    // Keep a private copy of the fixed colours; `base.px` is re-shaded in place.
+    (slot as GeoSlot & { fixed: Uint32Array }).fixed = Uint32Array.from(base.px);
+    return slot;
+  };
+  const shadeSlot = (slot: GeoSlot) => {
+    const { base, pal, nx, ny, nz, mat } = slot;
+    const fixed = (slot as GeoSlot & { fixed: Uint32Array }).fixed;
+    const pr = vol.palRgb;
+    for (let i = 0; i < pal.length; i++) {
+      const p = pal[i];
+      if (p < 0) { base.px[i] = fixed[i]; continue; }
+      base.px[i] = defaultShadeVoxel(pr[p * 3], pr[p * 3 + 1], pr[p * 3 + 2], nx[i], ny[i], nz[i], mat[i] & 3, (mat[i] >> 2) & 1, light);
+    }
+    slot.lightRev = lightRev;
+  };
+
+  const cache: RelightableCache = {
+    steps,
+    get light() { return light; },
+    set light(l: Light) { light = l; lightRev++; },
+    setLight(l) { light = l; lightRev++; },
+    quantize(a) { return (slotOf(a) * tau) / steps; },
+    get(angleRad) {
+      if (!Number.isFinite(angleRad)) throw new RangeError(`createRelightableCache.get angleRad must be finite, got ${angleRad}`);
+      const bi = slotOf(angleRad);
+      let slot = slots[bi];
+      if (!slot) { misses++; slot = bake(bi); slots[bi] = slot; } else hits++;
+      if (slot.lightRev !== lightRev) shadeSlot(slot);
+      return slot.base;
+    },
+    clear() { slots.fill(null); hits = 0; misses = 0; },
+    stats() { return { hits, misses, steps }; },
+  };
+  return cache;
 }

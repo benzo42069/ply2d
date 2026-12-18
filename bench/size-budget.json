@@ -59,5 +59,9 @@
   "edit": {
     "baseline": 3723,
     "limit": 4281
+  },
+  "worker": {
+    "baseline": 9867,
+    "limit": 11347
   }
 }

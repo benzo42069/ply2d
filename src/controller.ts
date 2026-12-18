@@ -97,6 +97,12 @@ export interface SpriteStackOptions {
    * `(st) => applyBloom(st)` from `ply2d/post`.
    */
   postProcess?: (stage: Stage) => void;
+  /**
+   * Headless mode: when set, the controller keeps handling input, spin, explode and frames but draws
+   * nothing and never touches the canvas size or context; it reports each frame here instead
+   * (used by `createWorkerSpriteStack` from `ply2d/worker`).
+   */
+  onFrame?: (frame: StackFrameReport) => void;
   /** Suspend animation while preserving the current frame (default `false`). */
   paused?: boolean;
   /** Pause animation automatically while scrolled off-screen (default `true`). */
@@ -194,6 +200,59 @@ function prefersReducedMotion(): boolean {
   return globalThis.matchMedia("(prefers-reduced-motion: reduce)").matches;
 }
 
+/** Pose and light of one rendered frame (what `renderStackFrame` needs besides the options). */
+export interface StackFrameState {
+  yaw: number;
+  pitch: number;
+  roll: number;
+  /** Total slice spread including any explode spring. */
+  spread: number;
+  lightDir: Vec3;
+}
+
+/** Frame report passed to `SpriteStackOptions.onFrame` in headless mode. */
+export interface StackFrameReport extends StackFrameState {
+  volume: Volume | null;
+  size: [number, number];
+  scale: number;
+}
+
+/**
+ * Draw one sprite-stack frame into `stage` exactly as `createSpriteStack` does (shadow, rasterize,
+ * outlines; not `postProcess`). Shared by the DOM controller and the worker renderer.
+ */
+export function renderStackFrame(
+  stage: Stage,
+  volume: Volume | null,
+  st: StackFrameState,
+  opts: Pick<SpriteStackOptions, "squash" | "spacing" | "background" | "shadow" | "outline" | "planeHysteresis" | "shading" | "ao">,
+): void {
+  const { aw, ah } = stage;
+  const squash = opts.squash ?? 0.68;
+  const spacing = opts.spacing ?? 1.0;
+  const bg = opts.background !== undefined ? parseColor(opts.background) : 0;
+  stage.clear(bg);
+  if (!volume) return;
+  const M = rotZXY(st.yaw, st.pitch, st.roll);
+  const [px, py, pz] = volume.pivot;
+  const bx = -(M[0] * px + M[1] * py + M[2] * pz);
+  const by = -(M[3] * px + M[4] * py + M[5] * pz);
+  const bz = -(M[6] * px + M[7] * py + M[8] * pz);
+  const ox = aw * 0.5;
+  const oy = ah * 0.5 + volume.h * spacing * 0.3;
+  const light = makeLight(st.lightDir, squash, opts.shading ? { shading: opts.shading } : undefined);
+  const inst = { vol: volume, M, bx, by, bz, partId: 1, sliceSpread: st.spread, spreadZ0: volume.h * 0.45 };
+  const shadowOpts = resolveShadow(opts.shadow, bg, ox, oy, squash);
+  if (shadowOpts) drawProjectedShadow(stage, [inst], shadowOpts);
+  drawVolumeInverse(stage, volume, inst, {
+    originX: ox, originY: oy, squash, lift: spacing, light,
+    planeHysteresis: opts.planeHysteresis ?? 0,
+    ao: opts.ao ?? true,
+  });
+  const outlineOpts = resolveOutline(opts.outline, st.spread > 1.05);
+  if (outlineOpts) applyOutlines(stage, outlineOpts);
+}
+
 /**
  * Mount an interactive, zero-WebGL sprite-stack turntable onto a `<canvas>`.
  * Renders at 1x art pixels and blits once at integer scale with `imageSmoothingEnabled = false`.
@@ -213,6 +272,8 @@ export function createSpriteStack(canvas: HTMLCanvasElement, initial: SpriteStac
   let offCanvas: HTMLCanvasElement | null = null;
   let offCtx: CanvasRenderingContext2D | null = null;
   let offImg: ImageData | null = null;
+  let offImgStage: Stage | null = null;
+  let offImgShared = false;
 
   const ensureBuffers = () => {
     const [nw, nh] = fitSize(volume, opts.size);
@@ -232,7 +293,18 @@ export function createSpriteStack(canvas: HTMLCanvasElement, initial: SpriteStac
       if (ctx) {
         offCanvas = c;
         offCtx = ctx;
-        offImg = ctx.createImageData(aw, ah);
+        offImg = null;
+      }
+    }
+    // Zero-copy present: an ImageData that views the stage's own pixel buffer (rebuilt when the stage is).
+    if (offCtx && (!offImg || offImgStage !== stage)) {
+      offImgStage = stage;
+      offImgShared = false;
+      try {
+        offImg = new ImageData(new Uint8ClampedArray(stage.buf32.buffer as ArrayBuffer, stage.buf32.byteOffset, stage.buf32.byteLength), aw, ah);
+        offImgShared = true;
+      } catch {
+        offImg = offCtx.createImageData(aw, ah); // environments without the ImageData constructor
       }
     }
   };
@@ -260,36 +332,26 @@ export function createSpriteStack(canvas: HTMLCanvasElement, initial: SpriteStac
   const isReduced = () => (opts.reducedMotion ?? true) && prefersReducedMotion();
 
   const render = () => {
-    ensureBuffers();
-    const squash = opts.squash ?? 0.68;
-    const spacing = opts.spacing ?? 1.0;
-    const bg = opts.background !== undefined ? parseColor(opts.background) : 0;
-    const totalSpread = Math.max(0.1, (opts.spread ?? 1.0) + spreadOffset);
-    stage.clear(bg);
-    if (volume) {
-      const M = rotZXY(yaw, pitch + tiltPitch, roll + tiltRoll);
-      const [px, py, pz] = volume.pivot;
-      const bx = -(M[0] * px + M[1] * py + M[2] * pz);
-      const by = -(M[3] * px + M[4] * py + M[5] * pz);
-      const bz = -(M[6] * px + M[7] * py + M[8] * pz);
-      const ox = aw * 0.5;
-      const oy = ah * 0.5 + volume.h * spacing * 0.3;
-      const light = makeLight(lightDir, squash, opts.shading ? { shading: opts.shading } : undefined);
-      const inst = { vol: volume, M, bx, by, bz, partId: 1, sliceSpread: totalSpread, spreadZ0: volume.h * 0.45 };
-      const shadowOpts = resolveShadow(opts.shadow, bg, ox, oy, squash);
-      if (shadowOpts) drawProjectedShadow(stage, [inst], shadowOpts);
-      drawVolumeInverse(stage, volume, inst, {
-        originX: ox, originY: oy, squash, lift: spacing, light,
-        planeHysteresis: opts.planeHysteresis ?? 0,
-        ao: opts.ao ?? true,
+    if (opts.onFrame) {
+      // Headless (e.g. worker-backed): report the frame state instead of drawing here.
+      const [nw, nh] = fitSize(volume, opts.size);
+      opts.onFrame({
+        volume, size: [nw, nh], scale: Math.max(1, Math.round(opts.scale ?? 4)),
+        yaw, pitch: pitch + tiltPitch, roll: roll + tiltRoll,
+        spread: Math.max(0.1, (opts.spread ?? 1.0) + spreadOffset), lightDir: [...lightDir],
       });
-      const outlineOpts = resolveOutline(opts.outline, totalSpread > 1.05);
-      if (outlineOpts) applyOutlines(stage, outlineOpts);
+      dirty = false;
+      return;
     }
+    ensureBuffers();
+    renderStackFrame(stage, volume, {
+      yaw, pitch: pitch + tiltPitch, roll: roll + tiltRoll,
+      spread: Math.max(0.1, (opts.spread ?? 1.0) + spreadOffset), lightDir,
+    }, opts);
     if (opts.postProcess) opts.postProcess(stage);
     const displayCtx = canvas.getContext("2d");
     if (displayCtx && offCanvas && offCtx && offImg) {
-      offImg.data.set(new Uint8ClampedArray(stage.buf32.buffer, stage.buf32.byteOffset, stage.buf32.byteLength));
+      if (!offImgShared) offImg.data.set(new Uint8ClampedArray(stage.buf32.buffer, stage.buf32.byteOffset, stage.buf32.byteLength));
       offCtx.putImageData(offImg, 0, 0);
       displayCtx.clearRect(0, 0, canvas.width, canvas.height);
       displayCtx.imageSmoothingEnabled = false;

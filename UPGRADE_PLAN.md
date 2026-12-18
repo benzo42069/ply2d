@@ -17,8 +17,8 @@ Branch: `upgrade/engine-v0.2`. One commit (or a few) per phase. Each phase ends 
 
 1. **No silent visual changes.** With default options, every existing render must stay
    byte-identical. Enforced by golden-image tests added in Phase 0. New looks are opt-in.
-2. **Keep the core small.** The `ply2d` renderer entry (6.9 KiB gzip today) may grow by at most
-   0.5 KiB. New features go in their own subpath exports (`ply2d/anim`, `ply2d/post`,
+2. **Keep the core small.** The `ply2d` entry (renderer, controller, full index) may grow by at most
+   1.0 KiB in total (raised from 0.5 KiB in Phase 2; reasons recorded in `bench/size-budget.json`). New features go in their own subpath exports (`ply2d/anim`, `ply2d/post`,
    `ply2d/worker`, …). Size budgets are enforced by a script.
 3. **No performance regressions.** Every benchmark case that does the same work as v0.1.1 must
    stay within 5%, measured with the interleaved A/B mode (`npm run bench -- --ab <v0.1.1 checkout>`)
@@ -73,23 +73,27 @@ suite fails on orphaned entries.
 
 **Tests:** one regression test per bug (all fail on v0.1.1, pass after).
 
-## Phase 2: Shading system
+## Phase 2: Shading system — core hook + `ply2d/shading`
 
-- **One shading model.** `ShadingModel { thresholds: [3], bands: [4], ... }` replaces the three
-  copies of the 0.52 / 0.12 / -0.34 thresholds and 0.73…1.14 multipliers in `buildCelLut`,
-  `defaultShadeVoxel` and the raster loops. Passed through `Light` (`makeLight(..., { shading })`).
-  The cel LUT cache key includes the model.
-- **Hue-shifted ramps.** `shading.hueShift = { shadow: [r,g,b] | hue°, highlight: ..., strength }`.
-  Applied when building the LUT (shadows lerp toward a cool tint, highlights toward a warm tint, done in a
-  perceptual space), so per-pixel cost is unchanged. Presets: `classic` (the default, byte-identical),
-  `warm`, `dusk`, `gameboy`, `noir`.
-- **Baked ambient occlusion.** `computeAO(vol, { strength })` at load/build time
-  (`build({ ao: true })`, `decodeStripVolume({ ao })`): count occupied neighbours in a 3×3×3
-  window → 0–3 level stored in `vMeta` bits 3–4. Raster lowers the band by the AO level
-  (`band = max(0, band - ao)`), and keeps a dedicated fast path when AO is off.
-- Controller / React / Scene options: `shading`, `ao`.
+- **One shading model.** `ShadingModel { thresholds, bands, grade? }` replaces the three hard-coded
+  copies of the 0.52 / 0.12 / -0.34 thresholds and 0.73…1.14 multipliers. It travels on `Light`
+  (`makeLight(dir, squash, { shading })`). The core only knows thresholds, bands and an optional
+  `grade(r, g, b, band)` callback; the volume's cel LUT is keyed by model identity, so grading runs once
+  per palette entry and band. `DEFAULT_SHADING` (core) renders byte-identical to 0.1.x.
+- **`ply2d/shading` subpath:** `createShading({ thresholds, bands, hueShift, saturation, ramp })` builds
+  `grade` (hue shift keeps luminance, takes tint chroma; ramps snap luminance to a fixed palette);
+  `SHADING_PRESETS` = classic (default), warm, dusk, pastel, noir, gameboy; `resolveShading(name|model)`.
+  Specular glints are added before grading so ramps/tints apply to highlights.
+- **Baked ambient occlusion.** `computeAO(vol, { radius, maxLevel, strength, ground })` in
+  `ply2d/shading` writes `vol.vAO` (separate per-voxel array, 0–3 bands of darkening; open flat faces stay
+  0, each extra blocked neighbour adds a level at strength 1). The raster drops the band by the AO level in
+  dedicated loops so the AO-free matte paths keep their exact shape and speed. `DrawContext.ao = false`
+  ignores baked AO. AO applies to default shading (custom `shadeFn`s are untouched).
+- Options: controller `shading` (model) + `ao` (bool); scene `shading` + `ao`; React `shading`
+  (preset name or model) + `ao` (bool or AO options; bakes AO into the loaded volume once).
 
-**Done when:** goldens unchanged with defaults; new goldens for each preset and AO; perf within budget.
+**Done when:** all v0.1.1 goldens unchanged; new goldens for each preset (car, house, tower) and AO;
+fast path and general path agree for graded models; perf within budget.
 
 ## Phase 3: Glow (bloom) — `ply2d/post`
 

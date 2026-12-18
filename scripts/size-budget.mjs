@@ -23,6 +23,7 @@ const ENTRIES = {
 };
 // Optional entries that appear in later phases.
 const OPTIONAL = {
+  "shading": `export * from "./dist/shading.js";`,
   "post": `export * from "./dist/post.js";`,
   "anim": `export * from "./dist/anim.js";`,
   "worker": `export * from "./dist/worker.js";`,

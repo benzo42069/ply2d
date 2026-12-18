@@ -14,6 +14,29 @@ import {
 (globalThis as unknown as { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
 describe("React adapter", () => {
+  it("SpriteStack shading presets and ao prop change the render; ao bakes once and ao=false ignores it", () => {
+    const mk = () => createVolume(12, 12, 8).fillBox(0, 0, 0, 11, 11, 1, [180, 180, 180]).fillBox(0, 0, 2, 3, 11, 7, [200, 120, 90]).build({ normals: true });
+    const container = document.createElement("div");
+    document.body.appendChild(container);
+    const root = createRoot(container);
+    const ref = createRef<SpriteStackHandle>();
+    const snap = () => Array.from(ref.current!.controller!.stage.buf32);
+    const vol = mk();
+    act(() => { root.render(createElement(SpriteStack, { ref, src: vol, pauseOffscreen: false })); });
+    const plain = snap();
+    act(() => { root.render(createElement(SpriteStack, { ref, src: vol, pauseOffscreen: false, shading: "warm" })); });
+    const warm = snap();
+    expect(warm).not.toEqual(plain);
+    act(() => { root.render(createElement(SpriteStack, { ref, src: vol, pauseOffscreen: false, ao: true })); });
+    expect(vol.vAO).toBeTruthy();
+    const withAO = snap();
+    expect(withAO).not.toEqual(plain);
+    act(() => { root.render(createElement(SpriteStack, { ref, src: vol, pauseOffscreen: false, ao: false })); });
+    expect(snap()).toEqual(plain);
+    act(() => root.unmount());
+    container.remove();
+  });
+
   it("mounts SpriteStack with a Volume passed to src, forwards imperative ref, and sets a11y attributes", () => {
     const vol = createVolume(6, 6, 4).fillBox(0, 0, 0, 5, 5, 3, [200, 90, 50]).build();
     const container = document.createElement("div");

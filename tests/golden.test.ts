@@ -21,7 +21,8 @@ import {
   rotZXY,
 } from "../src/index.js";
 import type { Stage, Volume } from "../src/index.js";
-import { makeCar, makeCrate, makeHull, makeMatteCar, makeTower, renderVolume } from "./fixtures.js";
+import { makeCar, makeCrate, makeHouse, makeHull, makeMatteCar, makeTower, renderVolume } from "./fixtures.js";
+import { computeAO, SHADING_PRESETS } from "../src/shading.js";
 
 const dir = path.join(import.meta.dirname, "golden");
 const hashFile = path.join(dir, "hashes.json");
@@ -176,6 +177,23 @@ describe("golden renders (default options must not change)", () => {
     s2.add({ id: "b", volume: tower, x: 14, y: -4 });
     s2.render();
     await checkStage("scene_opts", s2.stage);
+  });
+
+  it("Phase 2: shading presets", async () => {
+    const house = makeHouse();
+    for (const [name, shading] of Object.entries(SHADING_PRESETS)) {
+      if (name === "classic") continue;
+      const light = makeLight(undefined, 0.68, { shading });
+      await checkStage(`preset_${name}_car`, renderVolume(car, { light }));
+      await checkStage(`preset_${name}_house`, renderVolume(house, { light, size: 56, yaw: 0.8 }));
+      await checkStage(`preset_${name}_tower`, renderVolume(tower, { light, size: 64 }));
+    }
+  });
+  it("Phase 2: ambient occlusion", async () => {
+    await checkStage("ao_house", renderVolume(computeAO(makeHouse()), { size: 56, yaw: 0.8 }));
+    await checkStage("ao_house_r2", renderVolume(computeAO(makeHouse(), { radius: 2, maxLevel: 3 }), { size: 56, yaw: 2.4 }));
+    await checkStage("ao_crate_flat", renderVolume(computeAO(makeCrate()), { size: 40 }));
+    await checkStage("ao_car_warm", renderVolume(computeAO(makeCar()), { light: makeLight(undefined, 0.68, { shading: SHADING_PRESETS.warm }) }));
   });
 
   it("controller (createSpriteStack) default and option renders", async () => {

@@ -71,6 +71,10 @@
       "types": "./dist/scene.d.ts",
       "import": "./dist/scene.js"
     },
+    "./shading": {
+      "types": "./dist/shading.d.ts",
+      "import": "./dist/shading.js"
+    },
     "./importers": {
       "types": "./dist/importers/index.d.ts",
       "import": "./dist/importers/index.js"

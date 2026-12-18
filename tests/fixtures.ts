@@ -52,6 +52,22 @@ export function makeHull(): Volume {
     .build({ normals: true });
 }
 
+/** Cottage on a lawn: walls, stepped roof, chimney, door recess, glass windows (AO showcase). */
+export function makeHouse(): Volume {
+  return createVolume(22, 20, 18, { name: "house" })
+    .fillBox(0, 0, 0, 21, 19, 1, [110, 160, 90])
+    .fillBox(3, 3, 2, 18, 16, 9, [230, 214, 180])
+    .fillBox(8, 16, 2, 12, 16, 6, [120, 80, 50])
+    .fillBox(9, 17, 2, 11, 17, 5, [90, 60, 40])
+    .fillBox(5, 16, 5, 6, 16, 7, [150, 200, 230], MAT_GLASS)
+    .fillBox(14, 16, 5, 15, 16, 7, [150, 200, 230], MAT_GLASS)
+    .fillBox(2, 2, 10, 19, 17, 11, [190, 70, 60])
+    .fillBox(4, 4, 12, 17, 15, 13, [200, 80, 66])
+    .fillBox(6, 6, 14, 15, 13, 15, [210, 90, 72])
+    .fillBox(14, 6, 12, 16, 8, 17, [140, 140, 150])
+    .build({ normals: true });
+}
+
 /** Tall tower with a glowing beacon (emissive) and a satin band. */
 export function makeTower(): Volume {
   return createVolume(8, 8, 24, { name: "tower" })

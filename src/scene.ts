@@ -5,6 +5,7 @@ import { createStage } from "./stage.js";
 import type {
   Light,
   OutlineOptions,
+  ShadingModel,
   ShadowInstance,
   ShadowOptions,
   SpanSprite,
@@ -241,6 +242,10 @@ export interface SceneOptions {
   outlineOpts?: OutlineOptions;
   shadows?: boolean;
   planeHysteresis?: number;
+  /** Cel-shading model for the default light (ignored when `light` is given; set `light.shading` instead). */
+  shading?: ShadingModel;
+  /** Use entities' baked ambient occlusion when present (default `true`). */
+  ao?: boolean;
 }
 
 export interface Scene {
@@ -252,6 +257,7 @@ export interface Scene {
   outlineOpts?: OutlineOptions;
   shadows: boolean;
   planeHysteresis: number;
+  ao: boolean;
   add(input: SceneEntityInput): SceneEntity;
   remove(id: string): boolean;
   get(id: string): SceneEntity | undefined;
@@ -270,7 +276,7 @@ export function createScene(aw: number, ah: number, opts: SceneOptions = {}): Sc
   const lift = opts.lift ?? 1.0;
   let stage = createStage(aw, ah);
   const camera = createCamera({ squash, lift });
-  const light = opts.light ?? makeLight([-0.52, -0.40, 0.75], squash);
+  const light = opts.light ?? makeLight([-0.52, -0.40, 0.75], squash, opts.shading ? { shading: opts.shading } : undefined);
   const entities = new Map<string, SceneEntity>();
   // Baked cached-entity shadows per volume for the current camera squash, keyed by quantized yaw.
   // Reset when squash changes; capped so a cache whose quantize() doesn't quantize can't grow it forever.
@@ -316,6 +322,7 @@ export function createScene(aw: number, ah: number, opts: SceneOptions = {}): Sc
     outlineOpts: opts.outlineOpts,
     shadows: opts.shadows ?? true,
     planeHysteresis: opts.planeHysteresis ?? 0,
+    ao: opts.ao ?? true,
     add(input) {
       if (entities.has(input.id)) {
         scene.remove(input.id);
@@ -450,6 +457,7 @@ export function createScene(aw: number, ah: number, opts: SceneOptions = {}): Sc
         lift: camera.lift,
         light: scene.light,
         planeHysteresis: scene.planeHysteresis,
+        ao: scene.ao,
       };
       for (const item of liveList) {
         drawVolumeInverse(stage, item.vol, {

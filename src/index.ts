@@ -35,6 +35,7 @@ export {
 } from "./volume.js";
 export {
   makeLight,
+  DEFAULT_SHADING,
   defaultShadeVoxel,
   drawVolumeInverse,
   drawProjectedShadow,

@@ -1,24 +1,28 @@
 {
   "core-renderer": {
     "baseline": 9664,
-    "limit": 10176
+    "limit": 10688,
+    "note": "Phase 2: allowance for the ply2d entry raised from +0.5 to +1.0 KiB. Phase 1 fixes (blit metadata path beside the verbatim legacy loops, baked shadow splats) plus Phase 2 core hooks (configurable shading model, separate AO loops that keep the matte fast path at full speed) need ~0.9 KiB. Later phases add only subpaths."
   },
   "core+cache": {
     "baseline": 10731,
-    "limit": 11243
+    "limit": 11755,
+    "note": "Phase 2: allowance for the ply2d entry raised from +0.5 to +1.0 KiB. Phase 1 fixes (blit metadata path beside the verbatim legacy loops, baked shadow splats) plus Phase 2 core hooks (configurable shading model, separate AO loops that keep the matte fast path at full speed) need ~0.9 KiB. Later phases add only subpaths."
   },
   "controller": {
     "baseline": 8194,
-    "limit": 8706
+    "limit": 9218,
+    "note": "Phase 2: allowance for the ply2d entry raised from +0.5 to +1.0 KiB. Phase 1 fixes (blit metadata path beside the verbatim legacy loops, baked shadow splats) plus Phase 2 core hooks (configurable shading model, separate AO loops that keep the matte fast path at full speed) need ~0.9 KiB. Later phases add only subpaths."
   },
   "index-all": {
     "baseline": 14044,
-    "limit": 14556
+    "limit": 15068,
+    "note": "Phase 2: allowance for the ply2d entry raised from +0.5 to +1.0 KiB. Phase 1 fixes (blit metadata path beside the verbatim legacy loops, baked shadow splats) plus Phase 2 core hooks (configurable shading model, separate AO loops that keep the matte fast path at full speed) need ~0.9 KiB. Later phases add only subpaths."
   },
   "scene": {
     "baseline": 7202,
-    "limit": 8942,
-    "note": "Raised in Phase 1 review: cached-entity shadows (bakeShadowPoints + bake cache) and lazy cached picking add ~1.4 KiB; leaves ~0.3 KiB for later phases."
+    "limit": 9352,
+    "note": "Raised in Phase 1 review: cached-entity shadows (bakeShadowPoints + bake cache) and lazy cached picking add ~1.4 KiB; leaves ~0.3 KiB for later phases. Phase 2: +0.4 KiB more because scene bundles the core raster changes."
   },
   "fx": {
     "baseline": 2060,
@@ -35,5 +39,9 @@
   "importers": {
     "baseline": 18187,
     "limit": 20915
+  },
+  "shading": {
+    "baseline": 1505,
+    "limit": 1731
   }
 }

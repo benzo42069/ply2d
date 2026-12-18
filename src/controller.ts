@@ -1,7 +1,7 @@
 import { clamp, dampedSpring, packRgba, parseColor, rotZXY, wrapAngle } from "./math.js";
 import { applyOutlines, drawProjectedShadow, drawVolumeInverse, makeLight } from "./raster.js";
 import { createStage } from "./stage.js";
-import type { ColorInput, OutlineOptions, ShadowOptions, Stage, Vec2, Vec3, Volume } from "./types.js";
+import type { ColorInput, OutlineOptions, ShadingModel, ShadowOptions, Stage, Vec2, Vec3, Volume } from "./types.js";
 
 /** Euler orientation of a rendered sprite stack, in radians. */
 export interface SpriteStackPose {
@@ -79,6 +79,13 @@ export interface SpriteStackOptions {
   lightDir?: Vec3;
   /** Minimum `|detXY|` to keep using XY slices instead of switching planes mid-bank (default `0`). */
   planeHysteresis?: number;
+  /**
+   * Cel-shading model, e.g. `SHADING_PRESETS.warm` or `createShading({...})` from `ply2d/shading`
+   * (default: the classic look).
+   */
+  shading?: ShadingModel;
+  /** Use the volume's baked ambient occlusion (`computeAO` from `ply2d/shading`) when present (default `true`). */
+  ao?: boolean;
   /** Suspend animation while preserving the current frame (default `false`). */
   paused?: boolean;
   /** Pause animation automatically while scrolled off-screen (default `true`). */
@@ -256,13 +263,14 @@ export function createSpriteStack(canvas: HTMLCanvasElement, initial: SpriteStac
       const bz = -(M[6] * px + M[7] * py + M[8] * pz);
       const ox = aw * 0.5;
       const oy = ah * 0.5 + volume.h * spacing * 0.3;
-      const light = makeLight(lightDir, squash);
+      const light = makeLight(lightDir, squash, opts.shading ? { shading: opts.shading } : undefined);
       const inst = { vol: volume, M, bx, by, bz, partId: 1, sliceSpread: totalSpread, spreadZ0: volume.h * 0.45 };
       const shadowOpts = resolveShadow(opts.shadow, bg, ox, oy, squash);
       if (shadowOpts) drawProjectedShadow(stage, [inst], shadowOpts);
       drawVolumeInverse(stage, volume, inst, {
         originX: ox, originY: oy, squash, lift: spacing, light,
         planeHysteresis: opts.planeHysteresis ?? 0,
+        ao: opts.ao ?? true,
       });
       const outlineOpts = resolveOutline(opts.outline, totalSpread > 1.05);
       if (outlineOpts) applyOutlines(stage, outlineOpts);

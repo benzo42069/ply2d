@@ -4,6 +4,7 @@ import {
   useCallback,
   useEffect,
   useImperativeHandle,
+  useMemo,
   useRef,
   useState,
   type CanvasHTMLAttributes,
@@ -39,6 +40,7 @@ import {
   type Scene,
   type SceneEntity,
 } from "./scene.js";
+import { computeAO, resolveShading, type AOOptions, type ShadingPresetName } from "./shading.js";
 import { createStage } from "./stage.js";
 import type {
   ColorInput,
@@ -46,6 +48,7 @@ import type {
   RgbaImage,
   RigPartMeta,
   RigPartState,
+  ShadingModel,
   ShadowInstance,
   Vec3,
   Volume,
@@ -241,6 +244,13 @@ export interface SpriteStackProps
   pauseOffscreen?: boolean;
   /** Respect `prefers-reduced-motion: reduce` by disabling auto-spin, tilt, and shatter (default `true`). */
   reducedMotion?: boolean;
+  /** Cel-shading look: a preset name (`"warm"`, `"dusk"`, `"pastel"`, `"noir"`, `"gameboy"`) or a custom model. */
+  shading?: ShadingModel | ShadingPresetName;
+  /**
+   * Ambient occlusion: `true` (or options) bakes it into the loaded volume if it has none yet,
+   * `false` ignores any baked AO. Default: use AO only if the volume already has it.
+   */
+  ao?: boolean | AOOptions;
   /** Called when `yaw`, `pitch`, or `roll` changes during interaction or auto-spin. */
   onPoseChange?: (pose: SpriteStackPose) => void;
   /** Called after an async `src` resolves into a `Volume`. */
@@ -284,6 +294,8 @@ export const SpriteStack = /* @__PURE__ */ forwardRef<SpriteStackHandle, SpriteS
       paused,
       pauseOffscreen,
       reducedMotion,
+      shading,
+      ao,
       onPoseChange,
       onLoad,
       onError,
@@ -320,6 +332,15 @@ export const SpriteStack = /* @__PURE__ */ forwardRef<SpriteStackHandle, SpriteS
       if (volume && !isDirect) onLoadRef.current?.(volume);
     }, [volume, isDirect]);
 
+    const shadingModel = useMemo(() => resolveShading(shading), [shading]);
+    const aoKey = typeof ao === "object" ? JSON.stringify(ao) : ao;
+    // Bake AO once per volume when requested (computeAO mutates the volume in place).
+    useMemo(() => {
+      if (volume && ao && !volume.vAO) computeAO(volume, typeof ao === "object" ? ao : undefined);
+      // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [volume, aoKey]);
+    const aoFlag = ao === false ? false : undefined;
+
     useEffect(() => {
       if (error) onErrorRef.current?.(error);
     }, [error]);
@@ -347,6 +368,8 @@ export const SpriteStack = /* @__PURE__ */ forwardRef<SpriteStackHandle, SpriteS
         paused,
         pauseOffscreen,
         reducedMotion,
+        shading: shadingModel,
+        ao: aoFlag,
         onPoseChange: (p) => onPoseRef.current?.(p),
       });
       ctrlRef.current = ctrl;
@@ -379,11 +402,13 @@ export const SpriteStack = /* @__PURE__ */ forwardRef<SpriteStackHandle, SpriteS
         paused,
         pauseOffscreen,
         reducedMotion,
+        shading: shadingModel,
+        ao: aoFlag,
       });
     }, [
       volume, yaw, pitch, roll, autoSpin, interactive, size, scale, squash,
       spacing, spread, outline, shadow, background, lightDir, planeHysteresis,
-      paused, pauseOffscreen, reducedMotion,
+      paused, pauseOffscreen, reducedMotion, shadingModel, aoFlag, aoKey,
     ]);
 
     useImperativeHandle(forwardedRef, () => ({

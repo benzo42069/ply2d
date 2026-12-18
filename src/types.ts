@@ -39,6 +39,24 @@ export interface SurfaceVoxels {
   vi: Int32Array;
 }
 
+/**
+ * Cel-shading model. The core renderer uses `thresholds` and `bands`; `grade` (built by
+ * `createShading` in `ply2d/shading`) recolours each palette entry per band when present.
+ */
+export interface ShadingModel {
+  /** N·L cut-offs between bands, brightest boundary first (default `[0.52, 0.12, -0.34]`). */
+  readonly thresholds: readonly [number, number, number];
+  /** Brightness multipliers for bands 0 (darkest) to 3 (brightest) (default `[0.73, 0.87, 1.01, 1.14]`). */
+  readonly bands: readonly [number, number, number, number];
+  /**
+   * Optional colour grading: receives the brightness-scaled colour (floats) and the band
+   * (0..3 lit, 4 emissive) and returns a packed opaque RGBA. Results are cached per palette entry.
+   */
+  readonly grade?: (r: number, g: number, b: number, band: number) => number;
+  /** Optional label (presets set it). */
+  readonly name?: string;
+}
+
 export interface Volume {
   name: string;
   w: number;
@@ -62,9 +80,15 @@ export interface Volume {
   nonEmptyXZ: Uint8Array;
   boundsYZ: Int16Array;
   nonEmptyYZ: Uint8Array;
+  /**
+   * Optional baked ambient occlusion per occupied voxel (indexed like `vPal`): how many shading
+   * bands to darken (0..3). Created by `computeAO` from `ply2d/shading`.
+   */
+  vAO?: Uint8Array | null;
   _celLut: Uint32Array | null;
   _celAmb: number;
   _celEmi: number;
+  _celShading?: ShadingModel | null;
   _lazyOcc: Uint8Array | null;
   _lazyRgb: Uint8Array | null;
   _lazyNorm: Float32Array | null;
@@ -131,6 +155,8 @@ export interface Light {
   cosE: number;
   ambient: number;
   emissiveBoost: number;
+  /** Cel-shading model (default: the classic 0.1.x look). */
+  shading?: ShadingModel;
 }
 
 export type ShadeVoxelFn = (
@@ -171,6 +197,8 @@ export interface DrawContext {
   shadeFn?: ShadeVoxelFn;
   /** Minimum |detXY| threshold to keep using XY slices instead of switching planes mid-bank (0 disables preference). */
   planeHysteresis?: number;
+  /** Apply the volume's baked ambient occlusion (`vol.vAO`) when present (default `true`). */
+  ao?: boolean;
 }
 
 export interface ShadowOptions {

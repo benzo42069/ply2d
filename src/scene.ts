@@ -248,6 +248,8 @@ export interface SceneOptions {
   shading?: ShadingModel;
   /** Use entities' baked ambient occlusion when present (default `true`). */
   ao?: boolean;
+  /** Runs at the end of every `render()` (after `onAfterOutlines`), e.g. `(st) => applyBloom(st)`. */
+  postProcess?: (stage: Stage) => void;
 }
 
 export interface Scene {
@@ -260,6 +262,7 @@ export interface Scene {
   shadows: boolean;
   planeHysteresis: number;
   ao: boolean;
+  postProcess?: (stage: Stage) => void;
   add(input: SceneEntityInput): SceneEntity;
   remove(id: string): boolean;
   get(id: string): SceneEntity | undefined;
@@ -325,6 +328,7 @@ export function createScene(aw: number, ah: number, opts: SceneOptions = {}): Sc
     shadows: opts.shadows ?? true,
     planeHysteresis: opts.planeHysteresis ?? 0,
     ao: opts.ao ?? true,
+    postProcess: opts.postProcess,
     add(input) {
       if (entities.has(input.id)) {
         scene.remove(input.id);
@@ -497,6 +501,7 @@ export function createScene(aw: number, ah: number, opts: SceneOptions = {}): Sc
       }
       cachedHadLive = hasLiveAny;
       if (onAfterOutlines) onAfterOutlines(stage, q.originX, q.originY);
+      if (scene.postProcess) scene.postProcess(stage);
       return q;
     },
     resize(newAw, newAh) {

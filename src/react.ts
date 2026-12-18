@@ -31,7 +31,7 @@ import {
   type VolumeSource,
 } from "./importers/load.js";
 import { clamp, mul3, mulVec3, packRgba, parseColor, rotZXY } from "./math.js";
-import { applyOutlines, drawProjectedShadow, drawVolumeInverse, makeLight } from "./raster.js";
+import { applyOutlines, DEFAULT_SHADING, drawProjectedShadow, drawVolumeInverse, makeLight } from "./raster.js";
 import { composeHierarchy } from "./rig.js";
 import {
   createLoop,
@@ -40,7 +40,8 @@ import {
   type Scene,
   type SceneEntity,
 } from "./scene.js";
-import { computeAO, resolveShading, type AOOptions, type ShadingPresetName } from "./shading.js";
+import type { BloomOptions } from "./post.js";
+import type { AOOptions, ShadingPresetName } from "./shading.js";
 import { createStage } from "./stage.js";
 import type {
   ColorInput,
@@ -50,6 +51,7 @@ import type {
   RigPartState,
   ShadingModel,
   ShadowInstance,
+  Stage,
   Vec3,
   Volume,
 } from "./types.js";
@@ -194,6 +196,30 @@ export interface SpriteStackHandle {
 // Options string used for each volume's last AO bake (so changed options re-bake).
 const aoBakeKey = new WeakMap<Volume, string>();
 
+// `ply2d/shading` and `ply2d/post` load on demand, only when a component uses `shading` names, `ao` or
+// `glow`, so the base React entry stays small (like the lazy importers).
+type ShadingMod = typeof import("./shading.js");
+type PostMod = typeof import("./post.js");
+let shadingMod: ShadingMod | null = null;
+let postMod: PostMod | null = null;
+let shadingLoad: Promise<ShadingMod> | null = null;
+let postLoad: Promise<PostMod> | null = null;
+const loadShading = () => (shadingLoad ??= import("./shading.js").then((m) => (shadingMod = m)));
+const loadPost = () => (postLoad ??= import("./post.js").then((m) => (postMod = m)));
+
+/** Returns the module once loaded (re-rendering the component when it arrives), else null. */
+function useLazyModule<T>(needed: boolean, current: () => T | null, load: () => Promise<T>, onError: (e: Error) => void): T | null {
+  const [, bump] = useState(0);
+  const mod = current();
+  useEffect(() => {
+    if (!needed || mod) return;
+    let live = true;
+    load().then(() => { if (live) bump((n) => n + 1); }, (e: unknown) => onError(e instanceof Error ? e : new Error(String(e))));
+    return () => { live = false; };
+  }, [needed, mod]);
+  return mod;
+}
+
 /** Props for `<SpriteStack />`. Mirrors `createSpriteStack` options with declarative loading. */
 export interface SpriteStackProps
   extends Omit<CanvasHTMLAttributes<HTMLCanvasElement>, "children" | "onError" | "onLoad"> {
@@ -247,7 +273,10 @@ export interface SpriteStackProps
   pauseOffscreen?: boolean;
   /** Respect `prefers-reduced-motion: reduce` by disabling auto-spin, tilt, and shatter (default `true`). */
   reducedMotion?: boolean;
-  /** Cel-shading look: a preset name (`"warm"`, `"dusk"`, `"pastel"`, `"noir"`, `"gameboy"`) or a custom model. */
+  /**
+   * Cel-shading look: a preset name (`"warm"`, `"dusk"`, `"pastel"`, `"noir"`, `"gameboy"`) or a custom
+   * model. Preset names load `ply2d/shading` on first use (the classic look shows until it arrives).
+   */
   shading?: ShadingModel | ShadingPresetName;
   /**
    * Ambient occlusion: `true` (or options) bakes it into the volume (re-baked when the options change),
@@ -255,6 +284,10 @@ export interface SpriteStackProps
    * volume, so components sharing one `Volume` object share its AO.
    */
   ao?: boolean | AOOptions;
+  /** Glow around emissive voxels: `true` for defaults, or `applyBloom` options. Loads `ply2d/post` on first use. */
+  glow?: boolean | BloomOptions;
+  /** Custom stage post-processing, run after `glow`. */
+  postProcess?: (stage: Stage) => void;
   /** Called when `yaw`, `pitch`, or `roll` changes during interaction or auto-spin. */
   onPoseChange?: (pose: SpriteStackPose) => void;
   /** Called after an async `src` resolves into a `Volume`. */
@@ -300,6 +333,8 @@ export const SpriteStack = /* @__PURE__ */ forwardRef<SpriteStackHandle, SpriteS
       reducedMotion,
       shading,
       ao,
+      glow,
+      postProcess,
       onPoseChange,
       onLoad,
       onError,
@@ -336,23 +371,41 @@ export const SpriteStack = /* @__PURE__ */ forwardRef<SpriteStackHandle, SpriteS
       if (volume && !isDirect) onLoadRef.current?.(volume);
     }, [volume, isDirect]);
 
+    const reportError = (e: Error) => onErrorRef.current?.(e);
+    const shadingLib = useLazyModule(typeof shading === "string" && shading !== "classic" || !!ao, () => shadingMod, loadShading, reportError);
     const [shadingModel, shadingError] = useMemo((): [ShadingModel, Error | null] => {
-      try { return [resolveShading(shading), null]; } catch (e) { return [resolveShading(undefined), e as Error]; }
-    }, [shading]);
+      if (!shading || typeof shading !== "string") return [shading || DEFAULT_SHADING, null];
+      if (!shadingLib) return [DEFAULT_SHADING, null]; // classic until the presets arrive
+      try { return [shadingLib.resolveShading(shading), null]; } catch (e) { return [DEFAULT_SHADING, e as Error]; }
+    }, [shading, shadingLib]);
     useEffect(() => { if (shadingError) onErrorRef.current?.(shadingError); }, [shadingError]);
     const aoKey = typeof ao === "object" ? JSON.stringify(ao) : ao;
     // Bake AO when requested and re-bake when the AO options change. computeAO mutates the volume in
     // place, so a Volume shared between components shares its AO.
-    useMemo(() => {
-      if (!volume || !ao) return;
+    const aoVersion = useMemo(() => {
+      if (!volume || !ao || !shadingLib) return 0;
       const key = String(aoKey);
       if (!volume.vAO || aoBakeKey.get(volume) !== key) {
-        computeAO(volume, typeof ao === "object" ? ao : undefined);
+        shadingLib.computeAO(volume, typeof ao === "object" ? ao : undefined);
         aoBakeKey.set(volume, key);
       }
+      return 1;
       // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [volume, aoKey]);
+    }, [volume, aoKey, shadingLib]);
     const aoFlag = ao === false ? false : undefined;
+    const glowKey = typeof glow === "object" ? JSON.stringify(glow) : glow;
+    const postRef = useRef(postProcess);
+    postRef.current = postProcess;
+    const postLib = useLazyModule(!!glow, () => postMod, loadPost, reportError);
+    const post = useMemo(() => {
+      const bloom = glow && postLib ? (typeof glow === "object" ? glow : {}) : null;
+      if (!bloom && !postProcess) return undefined;
+      return (st: Stage) => {
+        if (bloom) postLib!.applyBloom(st, bloom);
+        postRef.current?.(st);
+      };
+      // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [glowKey, !!postProcess, postLib]);
 
     useEffect(() => {
       if (error) onErrorRef.current?.(error);
@@ -383,6 +436,7 @@ export const SpriteStack = /* @__PURE__ */ forwardRef<SpriteStackHandle, SpriteS
         reducedMotion,
         shading: shadingModel,
         ao: aoFlag,
+        postProcess: post,
         onPoseChange: (p) => onPoseRef.current?.(p),
       });
       ctrlRef.current = ctrl;
@@ -417,11 +471,12 @@ export const SpriteStack = /* @__PURE__ */ forwardRef<SpriteStackHandle, SpriteS
         reducedMotion,
         shading: shadingModel,
         ao: aoFlag,
+        postProcess: post,
       });
     }, [
       volume, yaw, pitch, roll, autoSpin, interactive, size, scale, squash,
       spacing, spread, outline, shadow, background, lightDir, planeHysteresis,
-      paused, pauseOffscreen, reducedMotion, shadingModel, aoFlag, aoKey,
+      paused, pauseOffscreen, reducedMotion, shadingModel, aoFlag, aoKey, aoVersion, post,
     ]);
 
     useImperativeHandle(forwardedRef, () => ({

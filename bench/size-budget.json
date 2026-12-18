@@ -33,15 +33,21 @@
     "limit": 5824
   },
   "react": {
-    "baseline": 29876,
-    "limit": 34357
+    "baseline": 21042,
+    "limit": 24442,
+    "note": "Measured as initial load (lazy chunks excluded) since Phase 3. Growth over v0.1.1 (+2.9 KiB): SpriteScene bundles the scene fixes (+1.9), core changes (+0.6), lazy-loading glue for shading/ao/glow (+0.4). ply2d/shading and ply2d/post load on demand."
   },
   "importers": {
-    "baseline": 18187,
-    "limit": 20915
+    "baseline": 20243,
+    "limit": 22971
   },
   "shading": {
     "baseline": 1505,
     "limit": 1731
-  }
+  },
+  "post": {
+    "baseline": 2616,
+    "limit": 3008
+  },
+  "_method": "esbuild minify, browser, react external; gzip -9 of the entry chunk plus its static imports (dynamic imports excluded). Baselines re-measured on v0.1.1 with this method in Phase 3."
 }

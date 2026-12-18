@@ -23,6 +23,7 @@ import {
 import type { Stage, Volume } from "../src/index.js";
 import { makeCar, makeCrate, makeHouse, makeHull, makeMatteCar, makeTower, renderVolume } from "./fixtures.js";
 import { computeAO, SHADING_PRESETS } from "../src/shading.js";
+import { applyBloom } from "../src/post.js";
 
 const dir = path.join(import.meta.dirname, "golden");
 const hashFile = path.join(dir, "hashes.json");
@@ -194,6 +195,15 @@ describe("golden renders (default options must not change)", () => {
     await checkStage("ao_house_r2", renderVolume(computeAO(makeHouse(), { radius: 2, maxLevel: 3 }), { size: 56, yaw: 2.4 }));
     await checkStage("ao_crate_flat", renderVolume(computeAO(makeCrate()), { size: 40 }));
     await checkStage("ao_car_warm", renderVolume(computeAO(makeCar()), { light: makeLight(undefined, 0.68, { shading: SHADING_PRESETS.warm }) }));
+  });
+
+  it("Phase 3: glow", async () => {
+    const dark = packRgba(22, 24, 36);
+    const t1 = renderVolume(tower, { size: 64, bg: dark }); applyBloom(t1); await checkStage("glow_tower", t1);
+    const t2 = renderVolume(tower, { size: 64, bg: dark }); applyBloom(t2, { radius: 5, levels: 3 }); await checkStage("glow_tower_rings", t2);
+    const t3 = renderVolume(tower, { size: 64, bg: dark }); applyBloom(t3, { radius: 5, levels: 3, dither: true, tint: "#88ccff" }); await checkStage("glow_tower_dither_tint", t3);
+    const t4 = renderVolume(car, { size: 72 }); applyBloom(t4, { radius: 3, intensity: 1.5 }); await checkStage("glow_car_transparent", t4);
+    const t5 = renderVolume(car, { bg: dark }); applyBloom(t5, { threshold: 200, haloOnly: false }); await checkStage("glow_car_threshold", t5);
   });
 
   it("controller (createSpriteStack) default and option renders", async () => {

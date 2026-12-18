@@ -75,6 +75,10 @@
       "types": "./dist/shading.d.ts",
       "import": "./dist/shading.js"
     },
+    "./post": {
+      "types": "./dist/post.d.ts",
+      "import": "./dist/post.js"
+    },
     "./importers": {
       "types": "./dist/importers/index.d.ts",
       "import": "./dist/importers/index.js"

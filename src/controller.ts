@@ -86,6 +86,11 @@ export interface SpriteStackOptions {
   shading?: ShadingModel;
   /** Use the volume's baked ambient occlusion (`computeAO` from `ply2d/shading`) when present (default `true`). */
   ao?: boolean;
+  /**
+   * Runs on the art-pixel stage after outlines, before the frame is shown, e.g.
+   * `(st) => applyBloom(st)` from `ply2d/post`.
+   */
+  postProcess?: (stage: Stage) => void;
   /** Suspend animation while preserving the current frame (default `false`). */
   paused?: boolean;
   /** Pause animation automatically while scrolled off-screen (default `true`). */
@@ -275,6 +280,7 @@ export function createSpriteStack(canvas: HTMLCanvasElement, initial: SpriteStac
       const outlineOpts = resolveOutline(opts.outline, totalSpread > 1.05);
       if (outlineOpts) applyOutlines(stage, outlineOpts);
     }
+    if (opts.postProcess) opts.postProcess(stage);
     const displayCtx = canvas.getContext("2d");
     if (displayCtx && offCanvas && offCtx && offImg) {
       offImg.data.set(new Uint8ClampedArray(stage.buf32.buffer, stage.buf32.byteOffset, stage.buf32.byteLength));

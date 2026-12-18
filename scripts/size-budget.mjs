@@ -29,15 +29,32 @@ const OPTIONAL = {
   "worker": `export * from "./dist/worker.js";`,
 };
 
+// Measures what a browser loads up front: the entry chunk plus everything it imports statically.
+// Lazily imported chunks (dynamic import()) are excluded, matching the README's "initial" sizes.
 async function measure(code) {
   const r = await build({
-    stdin: { contents: code, resolveDir: root, loader: "js" },
+    stdin: { contents: code, resolveDir: root, loader: "js", sourcefile: "entry.js" },
     bundle: true, minify: true, format: "esm", platform: "browser", target: "es2022",
     write: false, external: ["react", "react-dom", "node:*"], logLevel: "silent",
-    splitting: false,
+    splitting: true, outdir: path.join(root, ".size-tmp"), metafile: true,
   });
-  const out = r.outputFiles[0].contents;
-  return { raw: out.length, gzip: zlib.gzipSync(out, { level: 9 }).length };
+  const outputs = r.metafile.outputs;
+  const entry = Object.keys(outputs).find((k) => outputs[k].entryPoint);
+  const seen = new Set();
+  const visit = (k) => {
+    if (seen.has(k)) return;
+    seen.add(k);
+    for (const imp of outputs[k].imports) if (imp.kind === "import-statement" && outputs[imp.path]) visit(imp.path);
+  };
+  visit(entry);
+  let raw = 0, gzip = 0;
+  for (const f of r.outputFiles) {
+    const rel = path.relative(root, f.path).split(path.sep).join("/");
+    if (!seen.has(rel)) continue;
+    raw += f.contents.length;
+    gzip += zlib.gzipSync(f.contents, { level: 9 }).length;
+  }
+  return { raw, gzip };
 }
 
 const write = process.argv.includes("--write");
@@ -49,6 +66,7 @@ for (const [k, v] of Object.entries(OPTIONAL)) {
   if (fs.existsSync(path.join(root, "dist", `${k}.js`))) all[k] = v;
 }
 for (const [name, code] of Object.entries(all)) {
+  if (name.startsWith("_")) continue;
   const m = await measure(code);
   results[name] = m.gzip;
   const b = budget[name];
@@ -61,6 +79,7 @@ for (const [name, code] of Object.entries(all)) {
 if (write) {
   const next = { ...budget };
   for (const [name, gz] of Object.entries(results)) {
+    if (name.startsWith("_")) continue;
     if (!next[name]) {
       // The \`ply2d\` entry (core-*, controller, index-all) may grow 512 bytes total (plan rule 2);
       // feature subpaths get 15% headroom.

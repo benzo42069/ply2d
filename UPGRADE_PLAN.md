@@ -101,12 +101,24 @@ fast path and general path agree for graded models; perf within budget.
 
 ## Phase 3: Glow (bloom) — `ply2d/post`
 
-- `applyBloom(stage, { radius, intensity, threshold, tint })`: gathers `emiBuf` pixels,
-  downsamples ×2, separable box blur (2–3 passes ≈ Gaussian), additive composite over
-  `buf32` only inside the dirty rect. Reusable scratch buffers, zero allocation per frame.
-- Controller/React `glow` option; Scene `postFx` hook.
+- `applyBloom(stage, { radius, intensity, passes, threshold, tint, levels, dither, haloOnly, mode })`:
+  gathers glowing pixels (`emiBuf`, optionally luminance above `threshold`) from the stage's dirty
+  rectangle into half-res cells, blurs, and composites additively at full res (nearest upsample keeps
+  the pixel grid). Two equivalent blur strategies: **sparse** splats a precomputed kernel (the exact
+  convolution of `passes` box filters) per glowing cell, cost ∝ glowing area; **dense** runs a separable
+  running-sum box blur over the bounding rectangle for large glowing regions. `auto` picks one.
+  A soft knee caps halo brightness so big neon areas don't clip to white. `levels` posterizes into
+  crisp pixel-art rings (`dither` optional). Transparent backgrounds get glow as coverage.
+  Scratch buffers are reused per stage: no allocation per frame; returns immediately when nothing glows.
+- Hooks: controller `postProcess(stage)`, scene `postProcess`, React `glow` (bool | options) and
+  `postProcess` props. React loads `ply2d/post` (and `ply2d/shading` for preset names / `ao`) lazily
+  on first use, so its initial bundle only carries the glue.
+- Cost (640×360, this machine): 0 lights 0.01 ms, 1 light 0.13 ms, 20 lights 0.6 ms, 200 lights 2.1 ms.
+- Size script now measures the initial load (entry chunk + static imports, lazy chunks excluded) and
+  baselines were re-measured on v0.1.1 with that method.
 
-**Done when:** glow works in scene and controller; no cost when there are no emissive pixels; unit + golden tests.
+**Done when:** glow works in scene and controller; no cost when there are no emissive pixels; sparse and
+dense agree within 1/255; unit + golden tests.
 
 ## Phase 4: Animation — `ply2d/anim` + importer upgrades
 

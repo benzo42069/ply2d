@@ -9,7 +9,7 @@
 <p align="center">
   <a href="https://www.npmjs.com/package/ply2d"><img src="https://img.shields.io/npm/v/ply2d?style=flat-square&label=npm&color=6d28d9&labelColor=18181b" alt="npm version" /></a>
   <a href="https://github.com/danielwh2/ply2d/blob/main/LICENSE"><img src="https://img.shields.io/badge/licence-MIT-18181b?style=flat-square" alt="MIT licence" /></a>
-  <a href="#subpath-exports"><img src="https://img.shields.io/badge/renderer-6.9%20KiB%20gzip-18181b?style=flat-square" alt="6.9 KiB gzip renderer" /></a>
+  <a href="#subpath-exports"><img src="https://img.shields.io/badge/renderer-10.0%20KiB%20gzip-18181b?style=flat-square" alt="10.0 KiB gzip renderer" /></a>
   <img src="https://img.shields.io/badge/dependencies-0-18181b?style=flat-square" alt="Zero runtime dependencies" />
   <img src="https://img.shields.io/badge/WebGL-none-18181b?style=flat-square" alt="No WebGL required" />
   <img src="https://img.shields.io/badge/TypeScript-strict-18181b?style=flat-square" alt="Strict TypeScript" />
@@ -109,6 +109,65 @@ const stack = createSpriteStack(canvas, {
 });
 ```
 
+### Looks: shading presets, ambient occlusion, glow (0.2)
+
+```ts
+import { createSpriteStack } from "ply2d";
+import { SHADING_PRESETS, createShading, computeAO } from "ply2d/shading";
+import { applyBloom } from "ply2d/post";
+
+computeAO(volume); // bake crevice and ground-contact occlusion once
+createSpriteStack(canvas, {
+  volume,
+  shading: SHADING_PRESETS.warm, // classic (default), warm, dusk, pastel, noir, gameboy
+  postProcess: (stage) => applyBloom(stage, { radius: 4 }), // glow around emissive voxels
+});
+
+// Or build your own pixel-art hue shift: cool shadows, warm highlights, 4-band cel ramp.
+const look = createShading({ hueShift: { shadow: [70, 60, 160], highlight: [255, 214, 140], strength: 0.4 } });
+```
+
+In React: `<SpriteStack src="/car.vox" shading="dusk" ao glow />` (`ply2d/shading` and `ply2d/post` load on demand). The default `classic` look renders byte-for-byte like 0.1.x.
+
+### Animation, timelines and destruction (0.2)
+
+```ts
+import { createSpriteStack, rotZXY } from "ply2d";
+import { loadFrames } from "ply2d/importers";
+import { createFlipbook, createTimeline, controllerTarget } from "ply2d/anim";
+import { editVolume } from "ply2d/edit";
+import { createDebris } from "ply2d/fx";
+
+// Every frame of an .aseprite (durations + tags) or animated .vox, played as a flipbook.
+const { frames, durations, clips } = await loadFrames("/sprites/hero.aseprite");
+const hero = createFlipbook({ frames, durations, clips, clip: "walk" });
+const stack = createSpriteStack(canvas, { frames: hero, interactive: true });
+hero.play("idle");
+
+// Keyframed tweens with GSAP-style positions, 17 easings and events.
+createTimeline({ loop: true })
+  .to(controllerTarget(stack), { yaw: Math.PI }, { duration: 1.2, ease: "inOutCubic" })
+  .event("land")
+  .to(controllerTarget(stack), { spread: 1.6 }, { duration: 0.3, ease: "outBack", at: "-=0.1" });
+
+// Carve voxels out at runtime and throw them as physical debris.
+const editor = editVolume(volume);
+const chunks = editor.carveSphere(8, 12, 6, 3.5);
+editor.commit(); // updates bounds, normals and AO for the edited region only
+const debris = createDebris();
+const [px, py] = volume.pivot;
+const M = rotZXY(yaw, 0, 0); // the entity's pose, as the renderer uses it
+debris.spawnVoxels(chunks, { M, bx: -(M[0] * px + M[1] * py), by: -(M[3] * px + M[4] * py), bz: 0 }, { impulse: 30 });
+// each frame: debris.update(dt), then debris.draw(stage, { originX, originY }) after outlines
+```
+
+React: `const { flipbook } = useFlipbook("/hero.aseprite", { clip: "run" }); <SpriteStack frames={flipbook} />`.
+
+### Performance options (0.2)
+
+- `createWorkerSpriteStack(canvas, opts)` from `ply2d/worker` renders on an `OffscreenCanvas` in a Web Worker (input stays on the main thread; one frame in flight, so input never lags behind a slow frame). Falls back to the main thread where workers aren't available.
+- `createRelightableCache(volume)` from `ply2d/cache` is a turntable cache that keeps normals, so the light can move without re-baking (72 angles relight about 6x faster than re-baking, lazily per visible angle).
+
 ### 2.5D game loop and depth-sorted FX
 
 ```ts
@@ -149,6 +208,7 @@ Convert any supported asset into a horizontal slice strip, optional normal, mate
 npx ply2d convert model.glb -o out --resolution 36 --colors 32 --fill --sheet 16
 npx ply2d convert tank.vox -o out
 npx ply2d convert hero.aseprite -o out
+npx ply2d convert hero.aseprite -o out --frames   # every frame + durations + tags in the manifest
 npx ply2d convert crate.obj -o out --resolution 24
 npx ply2d inspect out/model.stack.json
 npx ply2d inspect out/model_slices.png --slices 36
@@ -158,14 +218,14 @@ npx ply2d inspect out/model_slices.png --slices 36
 | --- | --- | --- |
 | `.glb` (glTF 2.0 binary) | `ply2d/importers/glb` | Node TRS and matrix hierarchy, triangles, `COLOR_0`, `TEXCOORD_0`, metallic, glass, emissive, embedded PNG textures |
 | `.obj` (with `.mtl`) | `ply2d/importers/obj` | Quads and n-gons, negative indices, vertex colors, companion `Kd`, `Ke`, `Ns`, `d` materials |
-| `.vox` (MagicaVoxel) | `ply2d/importers/vox` | `SIZE`, `XYZI`, custom or default 256-color palette, `MATL` (metal, glass, emissive), `nTRN`, `nGRP`, `nSHP` scene graph |
-| `.ase` / `.aseprite` | `ply2d/importers/aseprite` | Visible layers stacked bottom to top, 32-bit RGBA, 16-bit grayscale, 8-bit indexed, raw and zlib cels, linked cels |
+| `.vox` (MagicaVoxel) | `ply2d/importers/vox` | `SIZE`, `XYZI`, custom or default 256-color palette, `MATL` (metal, glass, emissive), `nTRN`, `nGRP`, `nSHP` scene graph; animation keys via `parseVoxFrames` |
+| `.ase` / `.aseprite` | `ply2d/importers/aseprite` | Visible layers stacked bottom to top, 32-bit RGBA, 16-bit grayscale, 8-bit indexed, raw and zlib cels, linked cels; every frame, durations and tags via `parseAsepriteFrames` |
 | 4 orthographic views | `ply2d/importers/carve` | Visual-hull carving with `round` ellipse lathe (keeps gapped rows like legs square) and `bevel` |
 | `.png` slice strip | `ply2d/importers/png` | Zero-dependency 8-bit PNG decode and encode (RGBA, RGB, indexed, grayscale) with `loadVolume` auto-detection |
 
 ## Engine adapters
 
-`ply2d convert` writes an open `ply2d-stack/1` JSON manifest alongside each strip (`format`, `name`, `size`, `slices`, `pivot`, `offset`, `voxels`, `colors`, `files`). Every adapter uses the same core model (`yaw`, `squash`, `spacing`, `spread`, `autoSpin`, `shadow`, `explode`) and rotates each slice before squashing Y so turns never shear sideways.
+`ply2d convert` writes an open `ply2d-stack/1` JSON manifest alongside each strip (`format`, `name`, `size`, `slices`, `pivot`, `offset`, `voxels`, `colors`, `files`, and with `--frames` an optional `frames` block of per-frame strips, durations and clips; readers that ignore it still get frame 0). All three adapters can play those frames: Godot `load_manifest` + `play(clip)`, Phaser `setFrames(keys, { durations, clips })`, Unity `frameStrips` + `Play(clip)`. Every adapter uses the same core model (`yaw`, `squash`, `spacing`, `spread`, `autoSpin`, `shadow`, `explode`) and rotates each slice before squashing Y so turns never shear sideways.
 
 | Target | Entry | Manifest loader | Shadow and shading | Spin and explode |
 | --- | --- | --- | --- | --- |
@@ -216,25 +276,30 @@ stack.Explode();
 
 ## Subpath exports
 
-Every entrypoint is strict TypeScript (`.d.ts` included), pure ESM, and tree-shakeable (`sideEffects: ["./style.css"]`). Measured with `bun build --minify --target=browser` and `gzip -9`.
+Every entrypoint is strict TypeScript (`.d.ts` included), pure ESM, and tree-shakeable (`sideEffects: ["./style.css"]`). Sizes are what a browser loads up front (entry chunk plus static imports; lazy chunks excluded), measured by `npm run size` with esbuild (`--minify`, browser) and `gzip -9`. Both columns use that same method; the older README figures (measured with bun, narrower renderer definition) aren't comparable.
 
-| Entrypoint | Contents | Gzip (`-9`) |
-| --- | --- | ---: |
-| `ply2d` (renderer only) | Stage, depth-buffered multi-axis rasterizer, shadows, outlines, decals, safe stage compositing | 6.9 KiB |
-| `ply2d` + `ply2d/cache` | Adds span-packed RLE turntable cache (`createTurntableCache`) and sprite-sheet renderer | 7.4 KiB |
-| `ply2d` (`createSpriteStack`) | Interactive canvas controller (drag inertia, hover tilt, cursor light, shatter, reduced motion, off-screen pause) | 7.9 KiB |
-| `ply2d/scene` | Camera with quantized sub-pixel pan, entity registry, pixel picking, 2D overlap separation, fixed-timestep loop | 7.0 KiB |
-| `ply2d/fx` | Depth-sorted spherical puff buffer with outline-bleed guard, VFX strips, full-res depth-masked wires | 2.0 KiB |
-| `ply2d/rig` | Parent-child hierarchy, 2-bone and 3-bone analytical IK, C1 gait controller, Gaussian smoothing, rotorcraft and sway physics | 4.9 KiB |
-| `ply2d/react` | `SpriteStack`, `SpriteRig`, `SpriteScene`, `useSpriteVolume` (`SpriteStack` + core + PNG decoder; other importers lazy; `react` external) | 16.6 KiB initial |
-| `ply2d/importers` | All importers together (split: `vox` 3.1, `glb` 2.3, `aseprite` 1.5, `obj` 1.0, shared voxelizer 2.9 KiB) | 17.6 KiB |
-| `ply2d/style.css` | `image-rendering: pixelated`, `touch-action: none`, grab cursor, focus ring | 0.2 KiB |
+| Entrypoint | Contents | 0.1.1 | 0.2.0 |
+| --- | --- | ---: | ---: |
+| `ply2d` (renderer) | Stage, depth-buffered multi-axis rasterizer, shadows, outlines, decals, stage compositing, volume builder and strip decoder, shading-model hook | 9.4 KiB | 10.0 KiB |
+| `ply2d` + `ply2d/cache` | Adds the span-packed turntable cache, sprite-sheet renderer, relightable cache | 10.5 KiB | 11.3 KiB |
+| `ply2d` (`createSpriteStack`) | Interactive canvas controller (drag inertia, hover tilt, cursor light, shatter, reduced motion, off-screen pause, frames, headless mode) | 8.0 KiB | 8.9 KiB |
+| `ply2d/scene` | Camera, entity registry, pixel picking (incl. cached sprites), cached-entity shadows, 2D overlap separation, fixed-timestep loop | 7.0 KiB | 9.1 KiB |
+| `ply2d/shading` | `createShading`, six presets, `computeAO` | — | 1.7 KiB |
+| `ply2d/post` | `applyBloom` glow (sparse/dense, rings, dithering) | — | 2.8 KiB |
+| `ply2d/anim` | `createFlipbook`, `createTimeline`, easings, `controllerTarget` | — | 3.0 KiB |
+| `ply2d/edit` | `editVolume` (carve/fill/paint with partial normal and AO updates) | — | 3.7 KiB |
+| `ply2d/fx` | Depth-sorted puffs, VFX strips, wires, voxel debris | 2.0 KiB | 3.0 KiB |
+| `ply2d/rig` | Hierarchy, 2- and 3-bone IK, gait controller, smoothing, rotorcraft and sway physics | 4.9 KiB | 4.9 KiB |
+| `ply2d/worker` | `createWorkerSpriteStack` (main thread; `worker-entry.js` runs in the worker, 10.3 KiB) | — | 10.2 KiB |
+| `ply2d/react` | `SpriteStack`, `SpriteRig`, `SpriteScene`, `useSpriteVolume`, `useFlipbook` (importers, shading, glow and anim load lazily; `react` external) | 20.6 KiB | 24.8 KiB |
+| `ply2d/importers` | All importers, frame loading (`loadFrames`) | 19.8 KiB | 21.5 KiB |
+| `ply2d/style.css` | `image-rendering: pixelated`, `touch-action: none`, grab cursor, focus ring | 0.2 KiB | 0.2 KiB |
 
 ## Benchmarks
 
 Sprite stacking is not a 3D engine. There is no WebGL context, no shader compile, and no GPU requirement. Chromium caps active WebGL2 contexts at 16 per page (a 17th evicts the oldest), while 24 separate 2D canvases all stayed alive.
 
-`ply2d`'s tree-shaken renderer + cache (`7.4 KiB` gzip) is 17.6x smaller than minimal `three` 0.187.0 (`130.6 KiB`), 1.8x smaller than `ogl` (`13.2 KiB`), and 47x smaller than `@babylonjs/core` (`353.4 KiB`).
+`ply2d` 0.1.1's tree-shaken renderer + cache (`7.4 KiB` gzip, measured with bun) is 17.6x smaller than minimal `three` 0.187.0 (`130.6 KiB`), 1.8x smaller than `ogl` (`13.2 KiB`), and 47x smaller than `@babylonjs/core` (`353.4 KiB`).
 
 <p align="center">
   <picture>
@@ -294,6 +359,7 @@ The original standalone skill stays intact under [`skills/sprite-stacking/`](htt
 
 ## Examples
 
+- **Playground** (`npm run dev`, or `npm run build:playground` for a static build): drop any supported file, try every shading preset, AO, glow, light, spread, flipbook clips, voxel shatter, and export strips, manifests and sprite sheets.
 - [Vanilla turntable](https://github.com/danielwh2/ply2d/blob/main/examples/vanilla/index.html) using procedural `createVolume`.
 - [React component](https://github.com/danielwh2/ply2d/blob/main/examples/react.tsx) with `maps`, `interactive`, and imperative `explode()`.
 - [Top-down 2.5D drift demo](https://github.com/danielwh2/ply2d/blob/main/examples/game-drift/index.html) with depth-sorted dust puffs and collision separation.
@@ -303,11 +369,14 @@ The original standalone skill stays intact under [`skills/sprite-stacking/`](htt
 ## Contributing
 
 ```bash
-npm run check
-npm run build
-npm test
-npm run test:py
+npm ci              # .npmrc sets legacy-peer-deps (works around an npm crash with the optional React peer)
+npm run gate        # typecheck, build, unit + golden-image tests, Python skill check, size budgets
+npm run test:e2e    # headless Chrome: examples, worker renderer, React adapter, playground
+npm run bench -- --ab <path to another checkout>   # interleaved A/B benchmark against another build
+npm run test:golden:update                         # only when a render change is intended
 ```
+
+Golden-image tests lock every render: default options must stay byte-identical across changes. See `CHANGELOG.md` and `UPGRADE_PLAN.md` for the 0.2 upgrade.
 
 ## Prior art
 

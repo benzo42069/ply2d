@@ -22,6 +22,7 @@ function makeMockPhaserScene() {
     setTintFill(c = 0xffffff) { this.tintFill = c; return this; },
     clearTint() { this.tint = null; this.tintFill = null; return this; },
     setAlpha(a = 1) { this.alpha = a; return this; },
+    setTexture(t: string, f = 0) { this.texture = t; this.frame = f as number; return this; },
   });
 
   const makeContainer = (x = 0, y = 0) => {
@@ -139,6 +140,29 @@ describe("adapter option resolvers and vanilla controller", () => {
 });
 
 describe("Phaser 3 adapter", () => {
+  it("plays manifest frames: swaps every slice's texture, honours durations, clips and repeat", () => {
+    const scene = makeMockPhaserScene();
+    const stack = new PhaserSpriteStack(scene, 0, 0, "f0", 3, { shadow: true });
+    stack.setFrames(["f0", "f1", "f2", "f3"], {
+      durations: [100, 100, 200, 100],
+      clips: [{ name: "walk", from: 1, to: 3, direction: "pingpong" }, { name: "hit", from: 0, to: 1, repeat: 1 }],
+      clip: "walk",
+    });
+    const textures = () => new Set([...stack.layers, ...stack.shadowLayers].map((l) => (l as unknown as { texture: string }).texture));
+    expect(stack.frame).toBe(1);
+    expect([...textures()]).toEqual(["f1"]);
+    const seen: number[] = [];
+    for (let i = 0; i < 9; i++) { stack.update(0.05); seen.push(stack.frame); }
+    // f1 100ms, f2 200ms, f3 100ms, f2 200ms...
+    expect(seen).toEqual([1, 2, 2, 2, 2, 3, 3, 2, 2]);
+    expect([...textures()]).toEqual(["f2"]);
+    expect((stack.layers[2] as unknown as { frame: number }).frame).toBe(2); // slice index kept
+    stack.play("hit");
+    for (let i = 0; i < 20; i++) stack.update(0.05);
+    expect(stack.frame).toBe(1); // played once, stopped on its last frame
+    expect(() => stack.play("nope")).toThrow(RangeError);
+  });
+
   it("rotates child images before Y-squashing parent pivots and layers shadows behind slices", () => {
     const scene = makeMockPhaserScene();
     const stack = new PhaserSpriteStack(scene, 100.4, 200.2, "car", 4, {

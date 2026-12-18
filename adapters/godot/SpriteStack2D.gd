@@ -76,6 +76,29 @@ extends Node2D
 		shadow_offset = v
 		queue_redraw()
 
+@export_group("Animation")
+## Play manifest frames loaded by `load_manifest` (ply2d `convert --frames`).
+@export var playing: bool = true:
+	set(v):
+		playing = v
+		if is_inside_tree():
+			_sync_process()
+
+## One slice strip per animation frame (filled by `load_manifest`, or assign your own).
+var frame_sheets: Array[Texture2D] = []
+## Per-frame durations in milliseconds.
+var frame_durations: PackedFloat32Array = PackedFloat32Array()
+## Named clips: name -> { "from", "to", "direction", "repeat" }.
+var clips: Dictionary = {}
+## Clip currently playing ("" = all frames).
+var clip: String = ""
+
+var _seq: PackedInt32Array = PackedInt32Array()
+var _seq_pos: int = 0
+var _loops: int = 0
+var _repeat: int = 0
+var _frame_acc: float = 0.0
+
 var _initial_yaw: float = 0.0
 var _spread_offset: float = 0.0
 var _spread_vel: float = 0.0
@@ -90,10 +113,14 @@ func _ready() -> void:
 func _sync_process() -> void:
 	var spinning := not Engine.is_editor_hint() and not is_zero_approx(auto_spin)
 	var springing := absf(_spread_offset) > 0.001 or absf(_spread_vel) > 0.001
-	set_process(spinning or springing)
+	var animating := (
+		not Engine.is_editor_hint() and playing and frame_sheets.size() > 1 and _seq.size() > 0
+	)
+	set_process(spinning or springing or animating)
 
 
 func _process(delta: float) -> void:
+	_advance_frames(minf(delta, 1.0) * 1000.0)
 	var dt := clampf(delta, 0.0, 0.05)
 	if not Engine.is_editor_hint() and not is_zero_approx(auto_spin):
 		yaw = wrapf(yaw + auto_spin * dt, -PI, PI)
@@ -143,7 +170,117 @@ func load_manifest(path: String) -> Error:
 
 	sheet = tex
 	slices = count
+
+	# Optional animation frames (ply2d `convert --frames`).
+	var frames_err := _load_frames(path, data.get("frames"))
+	_sync_process()
+	return frames_err
+
+
+func _load_frames(manifest_path: String, frames_v: Variant) -> Error:
+	frame_sheets.clear()
+	frame_durations = PackedFloat32Array()
+	clips = {}
+	_seq = PackedInt32Array()
+	if typeof(frames_v) != TYPE_DICTIONARY:
+		return OK
+	var fd := frames_v as Dictionary
+	if typeof(fd.get("files")) != TYPE_ARRAY:
+		return OK
+	var base := manifest_path.get_base_dir()
+	for entry: Variant in (fd["files"] as Array):
+		if typeof(entry) != TYPE_DICTIONARY or not (entry as Dictionary).has("slices"):
+			return ERR_INVALID_DATA
+		var rel := String((entry as Dictionary)["slices"])
+		var ft := ResourceLoader.load(base.path_join(rel)) as Texture2D
+		if ft == null:
+			return ERR_FILE_NOT_FOUND
+		frame_sheets.append(ft)
+	var durs: Variant = fd.get("durations")
+	for i in frame_sheets.size():
+		var d := 100.0
+		if typeof(durs) == TYPE_ARRAY and i < (durs as Array).size():
+			d = float((durs as Array)[i])
+		frame_durations.append(d)
+	var clips_v: Variant = fd.get("clips")
+	if typeof(clips_v) == TYPE_ARRAY:
+		for c: Variant in (clips_v as Array):
+			if typeof(c) == TYPE_DICTIONARY and (c as Dictionary).has("name"):
+				clips[String((c as Dictionary)["name"])] = c
+	play("")
 	return OK
+
+
+## Index of the animation frame currently shown (0 without frames).
+func current_frame() -> int:
+	return _seq[_seq_pos] if _seq.size() > 0 else 0
+
+
+## Play a clip by name, or every frame with "". Clips come from the manifest's `frames.clips`.
+func play(clip_name: String = "") -> void:
+	if frame_sheets.is_empty():
+		return
+	var n := frame_sheets.size()
+	var from := 0
+	var to := n - 1
+	var direction := "forward"
+	_repeat = 0
+	if clip_name != "":
+		if not clips.has(clip_name):
+			push_warning("SpriteStack2D: unknown clip '%s'" % clip_name)
+			return
+		var c: Dictionary = clips[clip_name]
+		from = clampi(int(c.get("from", 0)), 0, n - 1)
+		to = clampi(int(c.get("to", n - 1)), 0, n - 1)
+		direction = String(c.get("direction", "forward"))
+		_repeat = int(c.get("repeat", 0))
+	var fwd := PackedInt32Array()
+	for i in range(mini(from, to), maxi(from, to) + 1):
+		fwd.append(i)
+	var rev := fwd.duplicate()
+	rev.reverse()
+	_seq = fwd
+	if direction == "reverse":
+		_seq = rev
+	elif direction == "pingpong" and fwd.size() > 1:
+		_seq = fwd + rev.slice(1, rev.size() - 1)
+	elif direction == "pingpong_reverse" and rev.size() > 1:
+		_seq = rev + fwd.slice(1, fwd.size() - 1)
+	clip = clip_name
+	_seq_pos = 0
+	_loops = 0
+	_frame_acc = 0.0
+	playing = true
+	sheet = frame_sheets[_seq[0]]
+	_sync_process()
+
+
+func _advance_frames(dt_ms: float) -> void:
+	if not playing or _seq.is_empty() or frame_sheets.size() < 2:
+		return
+	_frame_acc += dt_ms
+	var guard := 0
+	while guard < 1000:
+		var f := _seq[_seq_pos]
+		var dur := 100.0
+		if f < frame_durations.size() and frame_durations[f] > 0.0:
+			dur = frame_durations[f]
+		if _frame_acc < dur:
+			break
+		_frame_acc -= dur
+		guard += 1
+		if _seq_pos + 1 < _seq.size():
+			_seq_pos += 1
+		else:
+			_loops += 1
+			if _repeat > 0 and _loops >= _repeat:
+				playing = false
+				_frame_acc = 0.0
+				break
+			_seq_pos = 0
+	var tex := frame_sheets[_seq[_seq_pos]]
+	if tex != sheet:
+		sheet = tex
 
 
 ## Trigger a damped spring burst separating slices vertically.

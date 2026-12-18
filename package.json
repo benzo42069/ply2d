@@ -124,13 +124,18 @@
     }
   },
   "scripts": {
-    "dev": "vite docs",
+    "dev": "vite --open /examples/vanilla/",
     "build": "rm -rf dist && tsc -p tsconfig.json && node scripts/postbuild.mjs",
     "check": "tsc -p tsconfig.json --noEmit",
+    "pretest": "npm run build",
     "test": "vitest run && node tests/check_runtime.mjs",
     "test:py": "python3 tests/check.py",
+    "test:golden:update": "UPDATE_GOLDEN=1 vitest run tests/golden.test.ts",
+    "size": "node scripts/size-budget.mjs",
+    "bench": "node scripts/bench.mjs",
+    "gate": "npm run check && npm test && npm run size",
     "pack:check": "npm pack --dry-run",
-    "prepublishOnly": "npm run check && npm run build && npm test"
+    "prepublishOnly": "npm run check && npm test && npm run size"
   },
   "devDependencies": {
     "@types/node": "^22.15.0",

@@ -1,0 +1,151 @@
+# ply2d engine upgrade plan (v0.1.1 → v0.2.0)
+
+Branch: `upgrade/engine-v0.2`. One commit (or a few) per phase. Each phase ends with a review gate.
+
+## Working model
+
+- **Builder (Claude):** implements a phase, adds tests, runs the full gate locally.
+- **Reviewer (separate agent, fresh context every round):** reads this plan, the phase's acceptance
+  criteria and `git diff <phase-base>..HEAD`; runs the gate itself; reports findings ranked by
+  severity. The reviewer never edits code.
+- **Loop:** builder fixes every `important` finding, then the reviewer re-checks. Up to 3 rounds per
+  phase; anything still disputed after that goes to the user.
+- **Gate (must pass before every review and every commit):**
+  `npm run check && npm run build && npm test && npm run test:py` plus the phase's own checks.
+
+## Ground rules
+
+1. **No silent visual changes.** With default options, every existing render must stay
+   byte-identical. Enforced by golden-image tests added in Phase 0. New looks are opt-in.
+2. **Keep the core small.** The `ply2d` renderer entry (6.9 KiB gzip today) may grow by at most
+   0.5 KiB. New features go in their own subpath exports (`ply2d/anim`, `ply2d/post`,
+   `ply2d/worker`, …). Size budgets are enforced by a script.
+3. **No performance regressions.** Live render of the benchmark car must stay within 5% of
+   the Phase 0 baseline; fast paths in `raster.ts` keep their current shape.
+4. **Public API changes stay additive.** Anything that breaks compatibility is listed in CHANGELOG.md.
+5. The generated runtime bundle (`skills/sprite-stacking/scripts/runtime.js`) is rebuilt and
+   committed whenever `src/` changes.
+
+---
+
+## Phase 0: Groundwork
+
+- Commit `package-lock.json`; add `.npmrc` with `legacy-peer-deps=true` (works around the npm
+  `edgesOut` crash with the optional React peer).
+- `"pretest": "npm run build"` so `npm test` works from a clean checkout.
+- GitHub Actions workflow: Node 20 + 22, runs the gate plus size and perf scripts.
+- `scripts/size-budget.mjs`: esbuild + gzip each entry, fail when over budget.
+- `scripts/bench.mjs`: deterministic Node benchmark (live, cached, scene of 100) → `bench/baseline.json`.
+- Golden-image tests: render a fixed set of volumes/poses/options to PNG and hash them
+  (`tests/golden/`). These lock in today's look before anything changes.
+- Fix `npm run dev` (it will point at the Phase 6 playground; until then, the vanilla example).
+
+**Done when:** clean clone → `npm ci && npm test` passes; CI file in place; baseline and goldens committed.
+
+## Phase 1: Bug fixes
+
+1. **Cached entities cast no shadow** (`scene.ts`). Add them to the shadow pass when `volume`
+   is present (shadow from yaw-only pose).
+2. **Cached entities aren't pickable, lose glow, and look like empty background to outlines**
+   (`cache.ts`, `scene.ts`). `bakeSpanSprite` records per-pixel emissive; `blitCachedSprite` takes an
+   `id` option and writes `idBuf`/`emiBuf`; the scene passes `entity.pickId << 7`.
+3. **Pick IDs collide after 511 entities** (`scene.ts`). `allocPickId` throws a clear
+   `RangeError` instead of reusing ID 1; documented limit. (Widening `idBuf` is deferred: it
+   costs memory and changes the public `Stage` type.)
+4. Smaller fixes found while reading: `controller` `R` key duplicates `reset()` and skips
+   `onPoseChange`; `setPose` doesn't reschedule.
+
+**Tests:** one regression test per bug (all fail on v0.1.1, pass after).
+
+## Phase 2: Shading system
+
+- **One shading model.** `ShadingModel { thresholds: [3], bands: [4], ... }` replaces the three
+  copies of the 0.52 / 0.12 / -0.34 thresholds and 0.73…1.14 multipliers in `buildCelLut`,
+  `defaultShadeVoxel` and the raster loops. Passed through `Light` (`makeLight(..., { shading })`).
+  The cel LUT cache key includes the model.
+- **Hue-shifted ramps.** `shading.hueShift = { shadow: [r,g,b] | hue°, highlight: ..., strength }`.
+  Applied when building the LUT (shadows lerp toward a cool tint, highlights toward a warm tint, done in a
+  perceptual space), so per-pixel cost is unchanged. Presets: `classic` (the default, byte-identical),
+  `warm`, `dusk`, `gameboy`, `noir`.
+- **Baked ambient occlusion.** `computeAO(vol, { strength })` at load/build time
+  (`build({ ao: true })`, `decodeStripVolume({ ao })`): count occupied neighbours in a 3×3×3
+  window → 0–3 level stored in `vMeta` bits 3–4. Raster lowers the band by the AO level
+  (`band = max(0, band - ao)`), and keeps a dedicated fast path when AO is off.
+- Controller / React / Scene options: `shading`, `ao`.
+
+**Done when:** goldens unchanged with defaults; new goldens for each preset and AO; perf within budget.
+
+## Phase 3: Glow (bloom) — `ply2d/post`
+
+- `applyBloom(stage, { radius, intensity, threshold, tint })`: gathers `emiBuf` pixels,
+  downsamples ×2, separable box blur (2–3 passes ≈ Gaussian), additive composite over
+  `buf32` only inside the dirty rect. Reusable scratch buffers, zero allocation per frame.
+- Controller/React `glow` option; Scene `postFx` hook.
+
+**Done when:** glow works in scene and controller; no cost when there are no emissive pixels; unit + golden tests.
+
+## Phase 4: Animation — `ply2d/anim` + importer upgrades
+
+1. **Frame animation import.**
+   - Aseprite: `importAsepriteFrames(bytes)` → `{ frames: Volume[], durations: number[], tags }`
+     (reuses the parser; linked cels; tags give named clips like `walk`/`idle`).
+   - MagicaVoxel: animation frames from `nSHP` frame models and multi-model files → frames.
+   - Strip manifests: optional `frames` field in `ply2d-stack/1` (still backward compatible).
+   - CLI: `convert --frames` writes one strip per frame plus a manifest listing clips.
+2. **Flipbook player.** `createFlipbook({ frames, durations, clips, loop: "loop"|"once"|"pingpong" })`
+   → `update(dt)`, `play(clip)`, `current` volume, `onFrame`/`onEnd` events. Controller, React
+   (`frames` / `clip` props) and Scene entities accept a flipbook.
+3. **Timeline.** `createTimeline()` with keyframed tracks (yaw, pitch, roll, spread, x/y/z,
+   frame, any number), easing library, `seek`, `play`, events at time markers, chainable
+   `.to()` API. Works with controller and scene entities.
+4. **Runtime voxel edits.** `setVoxel`, `removeVoxel`, `carveSphere`, `paintSphere` on a
+   `Volume` via `editVolume(vol)`: grows the palette table as needed, recomputes bounds only for touched
+   slices/rows/columns, updates nearby normals and AO, invalidates lazy views and the cel LUT,
+   and exposes a `version` counter so caches can invalidate.
+5. **Voxel debris shatter.** `ply2d/fx` `createDebris(stage dims)`: `spawnFromVolume(vol, pose,
+   { count, impulse, origin })` pulls surface voxels into particles (position, velocity,
+   colour, life), gravity + ground bounce + friction, depth-tested 1px or 2px splat drawn after outlines.
+   Controller `shatter: "voxels"` mode; combined with `carveSphere` for real destruction.
+
+**Done when:** multi-frame `.aseprite` and `.vox` fixtures play back; timeline is deterministic in tests;
+edits keep the renderer watertight (hole checker from check_runtime); debris is stable for 10k steps.
+
+## Phase 5: Performance
+
+- **Zero-copy present.** Controller creates `ImageData` once over `stage.buf32` (rebuilt on resize);
+  no per-frame copy or typed-array allocation.
+- **Worker renderer — `ply2d/worker`.** `createWorkerSpriteStack(canvas, opts)` moves rendering to a
+  Worker via `transferControlToOffscreen`; same API as `createSpriteStack`; volumes passed as
+  transferable buffers; falls back to main thread when `OffscreenCanvas` is unavailable.
+- **Relightable cache.** `createTurntableCache(..., { relightable: true })` stores palette index + band
+  inputs (quantised world normal) per pixel instead of final colour; `blit` resolves colour through
+  the current LUT, so the light can move without rebaking. Fixed-colour mode stays the default fast path.
+- Re-run benchmark; update README numbers only from measured results.
+
+**Done when:** bench within budget (and faster for present); worker demo runs in Chrome E2E.
+
+## Phase 6: Playground + docs
+
+- `docs/` Vite playground (also `npm run dev`): drop `.vox`/`.glb`/`.obj`/`.aseprite`/PNG strip,
+  live controls for every option (shading presets, AO, glow, spread, squash, light), frame/clip
+  player, shatter button, export slice strip + manifest + sprite sheet + GIF-ready frames.
+- README: new features, updated size table, fork links (point at `benzo42069/ply2d` where the
+  fork is meant to be published), CHANGELOG.md, migration notes.
+- Adapters (Godot/Phaser/Unity) read the new manifest `frames` field; the rest of the new features
+  are documented as web-runtime-only for now.
+
+## Phase 7: End-to-end verification
+
+- Full gate + `npm pack --dry-run` content check + size budgets + benchmark.
+- Headless Chrome E2E (Puppeteer-core against the installed Chrome): vanilla example, React
+  example, drift demo, playground. Each loads, renders non-empty frames, responds to drag/click,
+  zero console errors.
+- Visual goldens for every feature; screenshots attached to the final report.
+- Final whole-branch review by a fresh reviewer agent against this entire plan.
+- Version bump to 0.2.0.
+
+## Out of scope (decide later)
+
+- Widening pick IDs beyond 511 (needs a 32-bit `idBuf`).
+- WASM/SIMD rasterizer.
+- Porting shading/AO/glow into the Godot/Unity/Phaser adapters.

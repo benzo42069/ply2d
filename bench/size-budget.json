@@ -1,0 +1,38 @@
+{
+  "core-renderer": {
+    "baseline": 7009,
+    "limit": 7521
+  },
+  "core+cache": {
+    "baseline": 8104,
+    "limit": 8616
+  },
+  "controller": {
+    "baseline": 8194,
+    "limit": 9423
+  },
+  "index-all": {
+    "baseline": 14044,
+    "limit": 16151
+  },
+  "scene": {
+    "baseline": 7202,
+    "limit": 8282
+  },
+  "fx": {
+    "baseline": 2060,
+    "limit": 2369
+  },
+  "rig": {
+    "baseline": 5064,
+    "limit": 5824
+  },
+  "react": {
+    "baseline": 29876,
+    "limit": 34357
+  },
+  "importers": {
+    "baseline": 18187,
+    "limit": 20915
+  }
+}

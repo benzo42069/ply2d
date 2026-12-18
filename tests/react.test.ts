@@ -33,6 +33,9 @@ describe("React adapter", () => {
     expect(withAO).not.toEqual(plain);
     act(() => { root.render(createElement(SpriteStack, { ref, src: vol, pauseOffscreen: false, ao: false })); });
     expect(snap()).toEqual(plain);
+    const onError = vi.fn();
+    act(() => { root.render(createElement(SpriteStack, { ref, src: vol, pauseOffscreen: false, shading: "nope" as never, onError })); });
+    expect(onError).toHaveBeenCalledWith(expect.any(RangeError));
     act(() => root.unmount());
     container.remove();
   });

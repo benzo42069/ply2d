@@ -66,6 +66,16 @@ describe("shading models", () => {
     expect(() => resolveShading("nope" as never)).toThrow(RangeError);
   });
 
+  it("createShading copies caller colours and validates band/threshold arrays", () => {
+    const hs = { shadow: [72, 58, 160] as [number, number, number], highlight: [255, 214, 140] as [number, number, number], strength: 0.5 };
+    const m = createShading({ hueShift: hs });
+    const before = px(makeMatteCar(), m);
+    hs.shadow[0] = 255; hs.shadow[2] = 0;
+    expect(px(makeMatteCar(), m)).toEqual(before);
+    expect(() => createShading({ bands: [0.7, 0.9, 1.1] as never })).toThrow(RangeError);
+    expect(() => createShading({ bands: [0.7, 0.9, 1.1, NaN] })).toThrow(RangeError);
+  });
+
   it("the general (custom shadeFn) path and the LUT fast path agree for graded models", () => {
     const vol = makeMatteCar();
     for (const m of [SHADING_PRESETS.warm, SHADING_PRESETS.gameboy, SHADING_PRESETS.pastel]) {

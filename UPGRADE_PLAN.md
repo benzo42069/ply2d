@@ -18,7 +18,7 @@ Branch: `upgrade/engine-v0.2`. One commit (or a few) per phase. Each phase ends 
 1. **No silent visual changes.** With default options, every existing render must stay
    byte-identical. Enforced by golden-image tests added in Phase 0. New looks are opt-in.
 2. **Keep the core small.** The `ply2d` entry (renderer, controller, full index) may grow by at most
-   1.0 KiB in total (raised from 0.5 KiB in Phase 2; reasons recorded in `bench/size-budget.json`). New features go in their own subpath exports (`ply2d/anim`, `ply2d/post`,
+   0.8 KiB in total (raised from 0.5 KiB in Phase 2; reasons recorded in `bench/size-budget.json`). New features go in their own subpath exports (`ply2d/anim`, `ply2d/post`,
    `ply2d/worker`, …). Size budgets are enforced by a script.
 3. **No performance regressions.** Every benchmark case that does the same work as v0.1.1 must
    stay within 5%, measured with the interleaved A/B mode (`npm run bench -- --ab <v0.1.1 checkout>`)

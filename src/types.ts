@@ -197,7 +197,10 @@ export interface DrawContext {
   shadeFn?: ShadeVoxelFn;
   /** Minimum |detXY| threshold to keep using XY slices instead of switching planes mid-bank (0 disables preference). */
   planeHysteresis?: number;
-  /** Apply the volume's baked ambient occlusion (`vol.vAO`) when present (default `true`). */
+  /**
+   * Apply the volume's baked ambient occlusion (`vol.vAO`) when present (default `true`). AO is applied
+   * by the built-in shading only; a custom `shadeFn` (even one wrapping `defaultShadeVoxel`) gets none.
+   */
   ao?: boolean;
 }
 

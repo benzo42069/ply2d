@@ -191,6 +191,9 @@ export interface SpriteStackHandle {
   toDataURL(type?: string): string;
 }
 
+// Options string used for each volume's last AO bake (so changed options re-bake).
+const aoBakeKey = new WeakMap<Volume, string>();
+
 /** Props for `<SpriteStack />`. Mirrors `createSpriteStack` options with declarative loading. */
 export interface SpriteStackProps
   extends Omit<CanvasHTMLAttributes<HTMLCanvasElement>, "children" | "onError" | "onLoad"> {
@@ -247,8 +250,9 @@ export interface SpriteStackProps
   /** Cel-shading look: a preset name (`"warm"`, `"dusk"`, `"pastel"`, `"noir"`, `"gameboy"`) or a custom model. */
   shading?: ShadingModel | ShadingPresetName;
   /**
-   * Ambient occlusion: `true` (or options) bakes it into the loaded volume if it has none yet,
-   * `false` ignores any baked AO. Default: use AO only if the volume already has it.
+   * Ambient occlusion: `true` (or options) bakes it into the volume (re-baked when the options change),
+   * `false` ignores any baked AO. Default: use AO only if the volume already has it. Baking mutates the
+   * volume, so components sharing one `Volume` object share its AO.
    */
   ao?: boolean | AOOptions;
   /** Called when `yaw`, `pitch`, or `roll` changes during interaction or auto-spin. */
@@ -332,11 +336,20 @@ export const SpriteStack = /* @__PURE__ */ forwardRef<SpriteStackHandle, SpriteS
       if (volume && !isDirect) onLoadRef.current?.(volume);
     }, [volume, isDirect]);
 
-    const shadingModel = useMemo(() => resolveShading(shading), [shading]);
+    const [shadingModel, shadingError] = useMemo((): [ShadingModel, Error | null] => {
+      try { return [resolveShading(shading), null]; } catch (e) { return [resolveShading(undefined), e as Error]; }
+    }, [shading]);
+    useEffect(() => { if (shadingError) onErrorRef.current?.(shadingError); }, [shadingError]);
     const aoKey = typeof ao === "object" ? JSON.stringify(ao) : ao;
-    // Bake AO once per volume when requested (computeAO mutates the volume in place).
+    // Bake AO when requested and re-bake when the AO options change. computeAO mutates the volume in
+    // place, so a Volume shared between components shares its AO.
     useMemo(() => {
-      if (volume && ao && !volume.vAO) computeAO(volume, typeof ao === "object" ? ao : undefined);
+      if (!volume || !ao) return;
+      const key = String(aoKey);
+      if (!volume.vAO || aoBakeKey.get(volume) !== key) {
+        computeAO(volume, typeof ao === "object" ? ao : undefined);
+        aoBakeKey.set(volume, key);
+      }
       // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [volume, aoKey]);
     const aoFlag = ao === false ? false : undefined;

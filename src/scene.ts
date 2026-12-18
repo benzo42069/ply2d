@@ -241,7 +241,10 @@ export interface SceneOptions {
   outlineOpts?: OutlineOptions;
   shadows?: boolean;
   planeHysteresis?: number;
-  /** Cel-shading model for the default light (ignored when `light` is given; set `light.shading` instead). */
+  /**
+   * Cel-shading model for the default light (ignored when `light` is given; set `light.shading` instead).
+   * Cached entities keep whatever light their cache's renderFn used, so give the cache the same model.
+   */
   shading?: ShadingModel;
   /** Use entities' baked ambient occlusion when present (default `true`). */
   ao?: boolean;
@@ -370,11 +373,10 @@ export function createScene(aw: number, ah: number, opts: SceneOptions = {}): Sc
       // A visible live pixel keeps its id; cached blits write id 0 wherever they win.
       if (hit) return byPickId.get(hit.partId) ?? null;
       if (cachedCount === 0) return null;
-      const ix0 = Math.floor(artX), iy0 = Math.floor(artY);
-      if (ix0 < 0 || iy0 < 0 || ix0 >= stage.aw || iy0 >= stage.ah) return null;
+      const ix = Math.floor(artX), iy = Math.floor(artY);
+      if (ix < 0 || iy < 0 || ix >= stage.aw || iy >= stage.ah) return null;
       // Resolve cached sprites lazily (zero per-frame cost): with live entities present the blit was
       // depth-tested, so the deepest-in-front solid sprite pixel won; otherwise the last drawn won.
-      const ix = Math.floor(artX), iy = Math.floor(artY);
       let best: SceneEntity | null = null, bestDepth = -Infinity;
       if (!cachedHadLive) {
         // Unsorted opaque writes: the last drawn sprite covering the pixel wins; its ink hides what's below.

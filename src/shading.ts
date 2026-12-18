@@ -13,7 +13,8 @@ export interface ShadingOptions {
   bands?: readonly [number, number, number, number];
   /**
    * Shift shadows toward `shadow` and highlights toward `highlight` while keeping each pixel's
-   * luminance (the classic pixel-art hue shift). `strength` 0..1.
+   * luminance approximately (exactly unless a channel would exceed 255). The classic pixel-art hue
+   * shift. `strength` 0..1.
    */
   hueShift?: { shadow: Color3; highlight: Color3; strength: number };
   /** 0 = greyscale, 1 = unchanged, above 1 = more saturated. */
@@ -38,7 +39,14 @@ export function createShading(opts: ShadingOptions = {}): ShadingModel {
   if (!(thresholds[0] >= thresholds[1] && thresholds[1] >= thresholds[2])) {
     throw new RangeError(`shading thresholds must be descending, got [${thresholds.join(", ")}]`);
   }
-  const { hueShift, ramp } = opts;
+  if (bands.length !== 4 || thresholds.length !== 3 || [...bands, ...thresholds].some((v) => !Number.isFinite(v))) {
+    throw new RangeError("shading needs 3 finite thresholds and 4 finite bands");
+  }
+  // Copy colours so later mutation of the caller's options can't desync cached colour LUTs.
+  const hueShift = opts.hueShift && {
+    shadow: [...opts.hueShift.shadow] as Color3, highlight: [...opts.hueShift.highlight] as Color3, strength: opts.hueShift.strength,
+  };
+  const ramp = opts.ramp?.map((c) => [c[0], c[1], c[2]] as Color3);
   const sat = opts.saturation ?? 1;
   const needsGrade = !!hueShift || (ramp !== undefined && ramp.length > 0) || sat !== 1;
   const model: { -readonly [K in keyof ShadingModel]: ShadingModel[K] } = {
@@ -58,7 +66,9 @@ export function createShading(opts: ShadingOptions = {}): ShadingModel {
         const k = (ws > 0 ? ws : wh) * hsStrength;
         if (k > 0) {
           const tint = ws > 0 ? hueShift.shadow : hueShift.highlight;
-          const s = luma(r, g, b) / (luma(tint[0], tint[1], tint[2]) || 1);
+          const tmax = Math.max(tint[0], tint[1], tint[2], 1);
+          // Scale the tint to the pixel's luminance, capped so no channel exceeds 255.
+          const s = Math.min(luma(r, g, b) / (luma(tint[0], tint[1], tint[2]) || 1), 255 / tmax);
           r += (tint[0] * s - r) * k;
           g += (tint[1] * s - g) * k;
           b += (tint[2] * s - b) * k;
@@ -120,7 +130,10 @@ export interface AOOptions {
   maxLevel?: 1 | 2 | 3;
   /** Scales how quickly occlusion builds up (default 1; higher = darker crevices). */
   strength?: number;
-  /** Treat the space below z = 0 as solid, so voxels touching the ground darken. Default true. */
+  /**
+   * Treat the space below z = 0 as solid, so voxels touching the ground darken (default true). The bottom
+   * row of every wall then gets contact shading; turn this off for volumes that are drawn airborne.
+   */
   ground?: boolean;
 }
 

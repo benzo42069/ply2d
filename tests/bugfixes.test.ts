@@ -216,3 +216,20 @@ describe("controller fixes", () => {
     expect(observers.length).toBe(2); // no observer is created after destroy()
   });
 });
+
+describe("shadows on dark backgrounds", () => {
+  it("are darker than a dark opaque background; light and transparent backgrounds keep the 0.1.x colours", async () => {
+    const { darkBackgroundShadows } = await import("../src/math.js");
+    const { resolveShadow } = await import("../src/controller.js");
+    const { packRgba, unpackRgba } = await import("../src/index.js");
+    const night = packRgba(20, 22, 34);
+    const [near, far] = darkBackgroundShadows(night)!;
+    const lum = (c: number) => { const [r, g, b] = unpackRgba(c); return 0.299 * r + 0.587 * g + 0.114 * b; };
+    expect(lum(near)).toBeLessThan(lum(far));
+    expect(lum(far)).toBeLessThan(lum(night));
+    expect(resolveShadow(true, night, 0, 0, 0.68)!.nearCol).toBe(near);
+    expect(darkBackgroundShadows(packRgba(244, 242, 236))).toBeNull();
+    expect(darkBackgroundShadows(0)).toBeNull();
+    expect(resolveShadow(true, packRgba(244, 242, 236), 0, 0, 0.68)!.nearCol).toBe(packRgba(196, 202, 212));
+  });
+});

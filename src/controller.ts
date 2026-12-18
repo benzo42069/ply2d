@@ -1,4 +1,4 @@
-import { clamp, dampedSpring, packRgba, parseColor, rotZXY, wrapAngle } from "./math.js";
+import { clamp, dampedSpring, darkBackgroundShadows, packRgba, parseColor, rotZXY, wrapAngle } from "./math.js";
 import { applyOutlines, drawProjectedShadow, drawVolumeInverse, makeLight } from "./raster.js";
 import { createStage } from "./stage.js";
 import type { ColorInput, FrameSource, OutlineOptions, ShadingModel, ShadowOptions, Stage, Vec2, Vec3, Volume } from "./types.js";
@@ -167,8 +167,9 @@ export function resolveOutline(outline: OutlineProp | undefined, isSpread: boole
 
 export function resolveShadow(shadow: ShadowProp | undefined, bgPacked: number, originX: number, originY: number, squash: number): ShadowOptions | null {
   if (shadow === false) return null;
-  const defNear = bgPacked === 0 ? packRgba(20, 24, 32, 68) : packRgba(196, 202, 212);
-  const defFar = bgPacked === 0 ? packRgba(20, 24, 32, 34) : packRgba(222, 226, 234);
+  const dark = darkBackgroundShadows(bgPacked);
+  const defNear = bgPacked === 0 ? packRgba(20, 24, 32, 68) : dark ? dark[0] : packRgba(196, 202, 212);
+  const defFar = bgPacked === 0 ? packRgba(20, 24, 32, 34) : dark ? dark[1] : packRgba(222, 226, 234);
   if (shadow === undefined || shadow === true) {
     return { originX, originY, squash, nearCol: defNear, farCol: defFar };
   }

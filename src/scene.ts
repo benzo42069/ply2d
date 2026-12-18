@@ -1,5 +1,5 @@
 import { blitCachedSprite } from "./cache.js";
-import { clamp, dampedSpring, packRgba, rotZXY } from "./math.js";
+import { clamp, dampedSpring, darkBackgroundShadows, packRgba, rotZXY } from "./math.js";
 import { applyOutlines, drawProjectedShadow, drawVolumeInverse, makeLight } from "./raster.js";
 import { createStage } from "./stage.js";
 import type {
@@ -470,7 +470,11 @@ export function createScene(aw: number, ah: number, opts: SceneOptions = {}): Sc
       }
 
       if (shadowList.length > 0 || bakedList.length > 0) {
-        drawProjectedShadow(stage, shadowList, { originX: q.originX, originY: q.originY, squash: camera.squash, baked: bakedList });
+        const dark = darkBackgroundShadows(scene.background);
+        drawProjectedShadow(stage, shadowList, {
+          originX: q.originX, originY: q.originY, squash: camera.squash, baked: bakedList,
+          ...(dark ? { nearCol: dark[0], farCol: dark[1] } : {}),
+        });
       }
       const drawCtx = {
         originX: q.originX,

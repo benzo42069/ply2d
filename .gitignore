@@ -6,3 +6,6 @@ dist/
 *.tgz
 tests/golden/png/
 .size-tmp/
+playground-dist/
+tests/e2e/.out/
+e2e-artifacts/

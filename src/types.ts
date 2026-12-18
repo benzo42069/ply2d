@@ -199,6 +199,13 @@ export interface SpanSprite {
   runs: Int16Array | Int32Array;
   px: Uint32Array;
   dz: Float32Array;
+  /**
+   * Per-pixel flags parallel to `px`: bit 0 = solid voxel pixel (not outline ink),
+   * bit 1 = emissive. Absent on sprites baked by older versions.
+   */
+  flags?: Uint8Array;
+  /** True when any baked pixel is emissive. */
+  hasEmissive?: boolean;
   minDx: number;
   minDy: number;
   maxDx: number;
@@ -214,8 +221,20 @@ export interface TurntableCacheOptions {
   outlineOpts?: OutlineOptions;
 }
 
+export interface BlitCachedOptions {
+  /** Skip depth reads/writes (instances already Y-sorted). Default `false`. */
+  ignoreZ?: boolean;
+  /**
+   * Raw ID (`partId << 7`) written into `idBuf` for solid sprite pixels so they are pickable and
+   * outline-aware. Default `0` (legacy behavior: cached pixels read as background).
+   */
+  id?: number;
+}
+
 export interface TurntableCache {
   steps: number;
+  /** Yaw (radians) actually rendered for `angleRad` after quantization to `steps`. */
+  quantize?(angleRad: number): number;
   get(angleRad: number): SpanSprite;
   clear(): void;
   stats(): { hits: number; misses: number; steps: number };

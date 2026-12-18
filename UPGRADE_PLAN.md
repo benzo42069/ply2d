@@ -52,8 +52,11 @@ Branch: `upgrade/engine-v0.2`. One commit (or a few) per phase. Each phase ends 
 3. **Pick IDs collide after 511 entities** (`scene.ts`). `allocPickId` throws a clear
    `RangeError` instead of reusing ID 1; documented limit. (Widening `idBuf` is deferred: it
    costs memory and changes the public `Stage` type.)
-4. Smaller fixes found while reading: `controller` `R` key duplicates `reset()` and skips
-   `onPoseChange`; `setPose` doesn't reschedule.
+4. Controller: `R` key duplicated `reset()` logic (now shared; R reports `onPoseChange`,
+   programmatic `reset()` stays silent and now reschedules); `update({ pauseOffscreen })` was
+   ignored after creation (observer now attaches/detaches live).
+5. Turntable caches expose `quantize(yaw)` and sprites carry per-pixel `flags` (solid/emissive),
+   both additive.
 
 **Tests:** one regression test per bug (all fail on v0.1.1, pass after).
 

@@ -438,6 +438,18 @@ export function createSpriteStack(canvas: HTMLCanvasElement, initial: SpriteStac
     schedule();
   };
 
+  const resetState = () => {
+    yaw = initial.yaw ?? 0.55;
+    pitch = initial.pitch ?? 0;
+    roll = initial.roll ?? 0;
+    yawVel = 0;
+    tiltPitch = 0;
+    tiltRoll = 0;
+    spreadOffset = 0;
+    spreadVel = 0;
+    dirty = true;
+  };
+
   const onKeyDown = (e: KeyboardEvent) => {
     const ix = resolveInteraction(opts.interactive);
     if (!ix.keyboard) return;
@@ -446,15 +458,8 @@ export function createSpriteStack(canvas: HTMLCanvasElement, initial: SpriteStac
     else if (e.key === "ArrowUp") { pitch = clamp(pitch - 0.12, -0.55, 0.55); dirty = true; e.preventDefault(); }
     else if (e.key === "ArrowDown") { pitch = clamp(pitch + 0.12, -0.55, 0.55); dirty = true; e.preventDefault(); }
     else if ((e.key === "r" || e.key === "R") && !e.metaKey && !e.ctrlKey && !e.altKey) {
-      yaw = initial.yaw ?? 0.55;
-      pitch = initial.pitch ?? 0;
-      roll = initial.roll ?? 0;
-      yawVel = 0;
-      tiltPitch = 0;
-      tiltRoll = 0;
-      spreadOffset = 0;
-      spreadVel = 0;
-      dirty = true;
+      // User-initiated: leave emitted* untouched so the next tick reports the pose change.
+      resetState();
     }
     if (dirty) schedule();
   };
@@ -467,13 +472,21 @@ export function createSpriteStack(canvas: HTMLCanvasElement, initial: SpriteStac
   canvas.addEventListener("keydown", onKeyDown);
 
   let io: IntersectionObserver | null = null;
-  if ((opts.pauseOffscreen ?? true) && typeof globalThis.IntersectionObserver === "function") {
-    io = new globalThis.IntersectionObserver((entries) => {
-      inView = entries.some((en) => en.isIntersecting);
-      if (inView) schedule();
-    });
-    io.observe(canvas);
-  }
+  const syncObserver = () => {
+    const want = (opts.pauseOffscreen ?? true) && typeof globalThis.IntersectionObserver === "function";
+    if (want && !io) {
+      io = new globalThis.IntersectionObserver((entries) => {
+        inView = entries.some((en) => en.isIntersecting);
+        if (inView) schedule();
+      });
+      io.observe(canvas);
+    } else if (!want && io) {
+      io.disconnect();
+      io = null;
+      inView = true;
+    }
+  };
+  syncObserver();
 
   syncDataAttrs();
   render();
@@ -504,6 +517,7 @@ export function createSpriteStack(canvas: HTMLCanvasElement, initial: SpriteStac
       if (next.pitch !== undefined) { pitch = next.pitch; emittedPitch = pitch; }
       if (next.roll !== undefined) { roll = next.roll; emittedRoll = roll; }
       if (next.lightDir) lightDir = [...next.lightDir];
+      if (next.pauseOffscreen !== undefined) syncObserver();
       syncDataAttrs();
       dirty = true;
       render();
@@ -515,19 +529,12 @@ export function createSpriteStack(canvas: HTMLCanvasElement, initial: SpriteStac
       schedule();
     },
     reset() {
-      yaw = initial.yaw ?? 0.55;
-      pitch = initial.pitch ?? 0;
-      roll = initial.roll ?? 0;
+      resetState();
       emittedYaw = yaw;
       emittedPitch = pitch;
       emittedRoll = roll;
-      yawVel = 0;
-      tiltPitch = 0;
-      tiltRoll = 0;
-      spreadOffset = 0;
-      spreadVel = 0;
-      dirty = true;
       render();
+      schedule();
     },
     render,
     toDataURL(type = "image/png") {
@@ -540,6 +547,7 @@ export function createSpriteStack(canvas: HTMLCanvasElement, initial: SpriteStac
       }
       rafId = 0;
       io?.disconnect();
+      io = null;
       canvas.removeEventListener("pointerdown", onPointerDown);
       canvas.removeEventListener("pointermove", onPointerMove);
       canvas.removeEventListener("pointerup", onPointerUp);

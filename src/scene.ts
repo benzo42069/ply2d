@@ -177,6 +177,9 @@ export interface Scene {
   resize(aw: number, ah: number): void;
 }
 
+/** Maximum simultaneous entities per scene: `idBuf` packs a 9-bit part ID above a 7-bit slice ID. */
+export const MAX_SCENE_ENTITIES = 511;
+
 export function createScene(aw: number, ah: number, opts: SceneOptions = {}): Scene {
   const squash = opts.squash ?? 0.68;
   const lift = opts.lift ?? 1.0;
@@ -188,12 +191,15 @@ export function createScene(aw: number, ah: number, opts: SceneOptions = {}): Sc
   let nextPickId = 1;
 
   const allocPickId = (): number => {
-    for (let tries = 0; tries < 511; tries++) {
+    for (let tries = 0; tries < MAX_SCENE_ENTITIES; tries++) {
       const candidate = nextPickId;
-      nextPickId = nextPickId >= 511 ? 1 : nextPickId + 1;
+      nextPickId = nextPickId >= MAX_SCENE_ENTITIES ? 1 : nextPickId + 1;
       if (!byPickId.has(candidate)) return candidate;
     }
-    return 1;
+    throw new RangeError(
+      `createScene supports at most ${MAX_SCENE_ENTITIES} entities at once (pick IDs are 9-bit); ` +
+      `remove entities or batch static props into one volume or cache`,
+    );
   };
 
   const scene: Scene = {
@@ -267,6 +273,19 @@ export function createScene(aw: number, ah: number, opts: SceneOptions = {}): Sc
         if (!e.visible) continue;
         if (e.cache && Math.abs(e.pitch) < 1e-4 && Math.abs(e.roll) < 1e-4 && e.sliceSpread <= 1.01 && Math.abs(e.swayX) < 0.02 && Math.abs(e.swayY) < 0.02) {
           cachedList.push(e);
+          // Cached sprites still cast a ground shadow when the source volume is known. The shadow uses
+          // the cache's quantized yaw so it matches the baked sprite (assumes the cache renderFn
+          // draws the volume pivot at the cache anchor, like the README examples).
+          if (scene.shadows && e.shadow && e.volume) {
+            const Mc = rotZXY(e.cache.quantize ? e.cache.quantize(e.yaw) : e.yaw, 0, 0);
+            const [cpx, cpy, cpz] = e.volume.pivot;
+            shadowList.push({
+              vol: e.volume, M: Mc,
+              bx: e.x - (Mc[0] * cpx + Mc[1] * cpy + Mc[2] * cpz),
+              by: e.y - (Mc[3] * cpx + Mc[4] * cpy + Mc[5] * cpz),
+              bz: e.z - (Mc[6] * cpx + Mc[7] * cpy + Mc[8] * cpz),
+            });
+          }
           continue;
         }
         if (!e.volume) continue;
@@ -311,7 +330,7 @@ export function createScene(aw: number, ah: number, opts: SceneOptions = {}): Sc
           const sp = e.cache.get(e.yaw);
           const sx = q.originX + e.x;
           const sy = q.originY + e.y * camera.squash - e.z * camera.lift;
-          blitCachedSprite(stage, sp, sx, sy, camera.depthOf(e.y, e.z), { ignoreZ: !hasLive });
+          blitCachedSprite(stage, sp, sx, sy, camera.depthOf(e.y, e.z), { ignoreZ: !hasLive, id: e.pickId << 7 });
         }
       }
       if (onAfterOutlines) onAfterOutlines(stage, q.originX, q.originY);

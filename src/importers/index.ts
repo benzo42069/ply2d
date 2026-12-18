@@ -1,5 +1,5 @@
 export { parseVox, parseVoxFrames, isVoxBytes, type ParseVoxOptions, type ParseVoxFramesOptions, type VoxFrames } from "./vox.js";
-export { parseAseprite, parseAsepriteFrames, isAsepriteBytes, type ParseAsepriteOptions, type AsepriteFrames, type AsepriteTag } from "./aseprite.js";
+export { parseAseprite, parseAsepriteFrames, isAsepriteBytes, type ParseAsepriteOptions, type ParseAsepriteFramesOptions, type AsepriteFrames, type AsepriteTag } from "./aseprite.js";
 export { parseObj, parseMtl, parseObjToVolume, type ParseObjOptions, type MtlMaterial } from "./obj.js";
 export { parseGlb, isGlbBytes, parseGlbToVolume, type ParseGlbOptions } from "./glb.js";
 export { voxelizeMesh, type VoxelizeOptions } from "./voxelize.js";

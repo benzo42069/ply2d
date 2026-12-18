@@ -247,6 +247,11 @@ export interface SceneOptions {
   outline?: boolean;
   outlineOpts?: OutlineOptions;
   shadows?: boolean;
+  /**
+   * Packed ground-shadow colours `[near, far]`. Default: 0.1.x colours on light and transparent
+   * backgrounds, a darker tone of the background on dark opaque ones.
+   */
+  shadowColors?: [near: number, far: number];
   planeHysteresis?: number;
   /**
    * Cel-shading model for the default light (ignored when `light` is given; set `light.shading` instead).
@@ -267,6 +272,11 @@ export interface Scene {
   outline: boolean;
   outlineOpts?: OutlineOptions;
   shadows: boolean;
+  /**
+   * Packed ground-shadow colours `[near, far]`. Default: 0.1.x colours on light and transparent
+   * backgrounds, a darker tone of the background on dark opaque ones.
+   */
+  shadowColors?: [near: number, far: number];
   planeHysteresis: number;
   ao: boolean;
   postProcess?: (stage: Stage) => void;
@@ -334,6 +344,7 @@ export function createScene(aw: number, ah: number, opts: SceneOptions = {}): Sc
     outline: opts.outline ?? true,
     outlineOpts: opts.outlineOpts,
     shadows: opts.shadows ?? true,
+    shadowColors: opts.shadowColors,
     planeHysteresis: opts.planeHysteresis ?? 0,
     ao: opts.ao ?? true,
     postProcess: opts.postProcess,
@@ -470,7 +481,7 @@ export function createScene(aw: number, ah: number, opts: SceneOptions = {}): Sc
       }
 
       if (shadowList.length > 0 || bakedList.length > 0) {
-        const dark = darkBackgroundShadows(scene.background);
+        const dark = scene.shadowColors ?? darkBackgroundShadows(scene.background);
         drawProjectedShadow(stage, shadowList, {
           originX: q.originX, originY: q.originY, squash: camera.squash, baked: bakedList,
           ...(dark ? { nearCol: dark[0], farCol: dark[1] } : {}),

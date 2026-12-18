@@ -87,11 +87,11 @@ export function createWorkerSpriteStack(canvas: HTMLCanvasElement, initial: Work
   worker.addEventListener("error", (e: ErrorEvent) => onError(new Error(`ply2d worker failed: ${e.message || "could not load worker-entry.js"}`)));
   worker.addEventListener("messageerror", () => onError(new Error("ply2d worker: a message could not be deserialized")));
 
-  // Volumes are sent once and then referenced by id; a changed `version` (ply2d/edit) resends the whole
-  // volume. Worker copies are dropped when the main-thread volume is garbage-collected, and the worker
+  // Volumes are sent once and then referenced by id; a changed `version` (ply2d/edit) or re-baked AO
+  // (computeAO) resends the whole volume. Worker copies are dropped when the main-thread volume is garbage-collected, and the worker
   // never holds more than MAX_WORKER_VOLUMES (least recently used are dropped and resent if needed).
-  const MAX_WORKER_VOLUMES = 256;
-  const ids = new WeakMap<Volume, { id: number; version: number }>();
+  const MAX_WORKER_VOLUMES = 1024; // above the frame count of most flipbooks, so playback never thrashes
+  const ids = new WeakMap<Volume, { id: number; version: number; ao: Uint8Array | null | undefined }>();
   const lru = new Map<number, WeakRef<Volume> | null>(); // id -> volume, in recency order
   const finalizer = typeof FinalizationRegistry !== "undefined"
     ? new FinalizationRegistry<number>((id) => { if (lru.delete(id)) send({ type: "drop", id }); })
@@ -101,14 +101,14 @@ export function createWorkerSpriteStack(canvas: HTMLCanvasElement, initial: Work
     if (!v) return 0;
     const known = ids.get(v);
     const ver = v.version ?? 0;
-    if (known && known.version === ver && lru.has(known.id)) {
+    if (known && known.version === ver && known.ao === v.vAO && lru.has(known.id)) {
       const ref = lru.get(known.id)!;
       lru.delete(known.id); lru.set(known.id, ref); // mark most recently used
       return known.id;
     }
     const id = known?.id ?? nextId++;
     if (!known) finalizer?.register(v, id);
-    ids.set(v, { id, version: ver });
+    ids.set(v, { id, version: ver, ao: v.vAO });
     send({ type: "volume", id, vol: volumeToWire(v) });
     lru.delete(id);
     lru.set(id, typeof WeakRef !== "undefined" ? new WeakRef(v) : null);

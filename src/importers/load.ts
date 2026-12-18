@@ -142,7 +142,14 @@ export async function loadFrames(source: VolumeSource, opts: LoadVolumeOptions =
     const manifest = JSON.parse(new TextDecoder().decode(bytes)) as SpriteStackManifest;
     if (manifest.frames?.files?.length) {
       const rel = manifestResolver(hintUrl);
-      const frames = await Promise.all(manifest.frames.files.map((f, i) => decodeManifestFrame(manifest, f, `${manifest.name}#${i}`, rel, opts.signal)));
+      // Entries naming the same files (held or repeated frames) decode once and share a Volume.
+      const seen = new Map<string, Promise<Volume>>();
+      const frames = await Promise.all(manifest.frames.files.map((f, i) => {
+        const key = JSON.stringify(f);
+        let p = seen.get(key);
+        if (!p) { p = decodeManifestFrame(manifest, f, `${manifest.name}#${i}`, rel, opts.signal); seen.set(key, p); }
+        return p;
+      }));
       const durations = frames.map((_, i) => manifest.frames!.durations?.[i] ?? 100);
       return { frames, durations, clips: manifest.frames.clips ?? [] };
     }

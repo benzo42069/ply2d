@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { createRelightableCache, blitCachedSprite } from "../src/cache.js";
-import { SHADING_PRESETS } from "../src/shading.js";
+import { SHADING_PRESETS, computeAO } from "../src/shading.js";
 import { applyOutlines, createStage, drawVolumeInverse, makeLight, rotZXY } from "../src/index.js";
 import type { Light, Volume } from "../src/index.js";
 import { makeCar, makeHouse, makeTower } from "./fixtures.js";
@@ -91,6 +91,11 @@ describe("createWorkerSpriteStack (ply2d/worker)", () => {
       stack.render(); main.render();
       expect(posted.filter((t) => t === "volume").length).toBe(2);
       expect(Array.from(runtime.stage!.buf32)).toEqual(Array.from(main.stage.buf32));
+      // re-baking AO (no version bump) resends it too
+      computeAO(car, { strength: 0.8 });
+      stack.render(); main.render();
+      expect(posted.filter((t) => t === "volume").length).toBe(3);
+      expect(Array.from(runtime.stage!.buf32)).toEqual(Array.from(main.stage.buf32));
       stack.destroy();
       expect(fakeWorker.terminate).toHaveBeenCalled();
       main.destroy();
@@ -139,11 +144,11 @@ describe("createWorkerSpriteStack (ply2d/worker)", () => {
       canvas.transferControlToOffscreen = () => new FakeOffscreen();
       const tiny = () => createVolume(2, 2, 2).set(0, 0, 0, [9, 9, 9]).build();
       const stack = createWorkerSpriteStack(canvas, { volume: tiny(), worker: w as unknown as Worker, pauseOffscreen: false });
-      for (let i = 0; i < 300; i++) stack.setVolume(tiny());
+      for (let i = 0; i < 1100; i++) stack.setVolume(tiny());
       const uploads = sent.filter((m) => m.type === "volume").length;
       const drops = sent.filter((m) => m.type === "drop").length;
-      expect(uploads).toBe(301);
-      expect(uploads - drops).toBeLessThanOrEqual(256);
+      expect(uploads).toBe(1101);
+      expect(uploads - drops).toBeLessThanOrEqual(1024);
       stack.destroy();
     } finally {
       vi.unstubAllGlobals();

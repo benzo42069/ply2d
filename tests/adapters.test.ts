@@ -163,6 +163,21 @@ describe("Phaser 3 adapter", () => {
     expect(() => stack.play("nope")).toThrow(RangeError);
   });
 
+  it("ends finite ping-pong clips on the same frame as createFlipbook", async () => {
+    const { createFlipbook } = await import("../src/anim.js");
+    const { createVolume } = await import("../src/volume.js");
+    const clips = [{ name: "pp", from: 0, to: 2, direction: "pingpong" as const, repeat: 1 }];
+    const stack = new PhaserSpriteStack(makeMockPhaserScene(), 0, 0, "f0", 2);
+    expect(stack.clip).toBeNull();
+    stack.setFrames(["f0", "f1", "f2"], { durations: 100, clips, clip: "pp" });
+    const v = createVolume(1, 1, 1).build();
+    const fb = createFlipbook({ frames: [v, v, v], durations: 100, clips, clip: "pp" });
+    for (let i = 0; i < 20; i++) { stack.update(0.05); fb.update(0.05); }
+    expect(fb.playing).toBe(false);
+    expect(stack.frame).toBe(fb.frame);
+    expect(stack.frame).toBe(0);
+  });
+
   it("rotates child images before Y-squashing parent pivots and layers shadows behind slices", () => {
     const scene = makeMockPhaserScene();
     const stack = new PhaserSpriteStack(scene, 100.4, 200.2, "car", 4, {

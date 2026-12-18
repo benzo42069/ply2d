@@ -1,17 +1,17 @@
 {
   "name": "ply2d",
   "version": "0.2.0",
-  "description": "Zero-WebGL 2.5D pixel-art engine (6.9 KiB gzip), model importers, and React components for games and the web.",
+  "description": "Zero-WebGL 2.5D pixel-art engine (10 KiB gzip), model importers, and React components for games and the web.",
   "type": "module",
   "license": "MIT",
   "author": "Daniel White",
   "homepage": "https://sprite-stacking.dev",
   "bugs": {
-    "url": "https://github.com/danielwh2/ply2d/issues"
+    "url": "https://github.com/benzo42069/ply2d/issues"
   },
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/danielwh2/ply2d.git"
+    "url": "git+https://github.com/benzo42069/ply2d.git"
   },
   "publishConfig": {
     "access": "public"

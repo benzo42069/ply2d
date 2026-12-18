@@ -125,6 +125,7 @@ namespace Ply2D
         private int _seqPos;
         private int _loops;
         private int _repeat;
+        private bool _restFirst;
         private float _frameAcc;
         private int _shownFrame = -1;
         private string _builtClip;
@@ -351,6 +352,8 @@ namespace Ply2D
                 if (dir == "pingpong_reverse") seq.Reverse();
                 for (int i = seq.Count - 2; i >= 1; i--) seq.Add(seq[i]);
             }
+            // Finite ping-pong clips come to rest on their first frame, like createFlipbook.
+            _restFirst = dir == "pingpong" || dir == "pingpong_reverse";
             _seq = seq.ToArray();
             _seqPos = 0;
             _loops = 0;
@@ -384,7 +387,7 @@ namespace Ply2D
                 else
                 {
                     _loops++;
-                    if (_repeat > 0 && _loops >= _repeat) { playFrames = false; _frameAcc = 0f; break; }
+                    if (_repeat > 0 && _loops >= _repeat) { playFrames = false; _frameAcc = 0f; if (_restFirst) _seqPos = 0; break; }
                     _seqPos = 0;
                 }
             }

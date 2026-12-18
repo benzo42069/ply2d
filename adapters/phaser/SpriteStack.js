@@ -44,6 +44,8 @@ export class SpriteStack {
   constructor(scene, x, y, textureKey, slices, opts = {}) {
     this.scene = scene;
     this.textureKey = textureKey;
+    /** Name of the playing clip (`null` for all frames or before `setFrames`). */
+    this.clip = null;
     this.slices = Math.max(1, Math.floor(slices));
     this._x = x;
     this._y = y;
@@ -281,6 +283,8 @@ export class SpriteStack {
     this._seqPos = 0;
     this._loops = 0;
     this._repeat = repeat;
+    // Finite ping-pong clips come to rest on their first frame, like createFlipbook.
+    this._restFirst = dir === "pingpong" || dir === "pingpong_reverse";
     this._frameAcc = 0;
     this.clip = name;
     this._animPlaying = autoplay;
@@ -311,7 +315,7 @@ export class SpriteStack {
       if (this._seqPos + 1 < this._seq.length) this._seqPos++;
       else {
         this._loops++;
-        if (this._repeat > 0 && this._loops >= this._repeat) { this._animPlaying = false; this._frameAcc = 0; break; }
+        if (this._repeat > 0 && this._loops >= this._repeat) { this._animPlaying = false; this._frameAcc = 0; this._seqPos = this._restFirst ? 0 : this._seqPos; break; }
         this._seqPos = 0;
       }
     }

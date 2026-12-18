@@ -323,6 +323,10 @@ export function parseVox(input: Uint8Array | ArrayBuffer, opts: ParseVoxOptions 
   return placedVolume(file, pl, { minX: pl.minX, minY: pl.minY, minZ: pl.minZ, w: pl.maxX - pl.minX + 1, l: pl.maxY - pl.minY + 1, h: pl.maxZ - pl.minZ + 1 }, name, normals);
 }
 
+function checkCells(cells: number, max = 67_108_864): void {
+  if (cells > max) throw new RangeError(`.vox animation exceeds ${max} voxel cells across frames (raise opts.maxCells)`);
+}
+
 /** Result of `parseVoxFrames`. */
 export interface VoxFrames {
   /**
@@ -337,6 +341,11 @@ export interface ParseVoxFramesOptions extends Omit<ParseVoxOptions, "modelIndex
   maxFrames?: number;
   /** Maximum total voxels across distinct key frames before giving up (default 20,000,000). */
   maxVoxels?: number;
+  /**
+   * Maximum total grid cells (width x length x height) across the distinct frame volumes before
+   * giving up (default 67,108,864, about 400 MB of volume data).
+   */
+  maxCells?: number;
 }
 
 /**
@@ -353,9 +362,11 @@ export function parseVoxFrames(input: Uint8Array | ArrayBuffer, opts: ParseVoxFr
   if (!file.nodes.has(0)) {
     // No scene graph: each model is a frame, aligned at the origin in a shared bounding box.
     let w = 0, l = 0, h = 0;
-    for (const m of file.models) { w = Math.max(w, m.size[0]); l = Math.max(l, m.size[1]); h = Math.max(h, m.size[2]); }
+    const models = file.models.slice(0, opts.maxFrames ?? 4096);
+    for (const m of models) { w = Math.max(w, m.size[0]); l = Math.max(l, m.size[1]); h = Math.max(h, m.size[2]); }
+    checkCells(w * l * h * models.length, opts.maxCells);
     const colorOf = colorOfFn(file.palette);
-    const frames = file.models.map((m, i) => {
+    const frames = models.map((m, i) => {
       const vb = createVolume(w, l, h, { name: `${name}#${i}` });
       for (let k = 0; k + 3 < m.voxels.length; k += 4) {
         const ci = m.voxels[k + 3];
@@ -390,6 +401,7 @@ export function parseVoxFrames(input: Uint8Array | ArrayBuffer, opts: ParseVoxFr
   }
   if (!Number.isFinite(minX)) return { frames: [parseVox(bytes, opts)] };
   const bounds = { minX, minY, minZ, w: maxX - minX + 1, l: maxY - minY + 1, h: maxZ - minZ + 1 };
+  checkCells(bounds.w * bounds.l * bounds.h * usedKeys.length, opts.maxCells);
   // Pass 2: one volume per key (built and released one at a time), held across the frames until the next key.
   const byKey = new Map<number, Volume>();
   for (const k of usedKeys) byKey.set(k, placedVolume(file, placeFrame(file, k, true), bounds, `${name}#${k}`, normals));

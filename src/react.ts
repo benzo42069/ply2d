@@ -242,6 +242,15 @@ export interface UseFlipbookResult {
  * const { flipbook } = useFlipbook("/sprites/hero.aseprite", { clip: running ? "run" : "idle" });
  * return <SpriteStack frames={flipbook} scale={6} />;
  */
+// Byte and image values in options (e.g. normalsMap) are keyed by identity instead of serialised.
+const objectKeys = new WeakMap<object, number>();
+let nextObjectKey = 1;
+function objectKey(o: object): number {
+  let k = objectKeys.get(o);
+  if (!k) objectKeys.set(o, (k = nextObjectKey++));
+  return k;
+}
+
 export function useFlipbook(
   source: VolumeSource | null | undefined,
   options: Omit<LoadVolumeOptions, "signal"> & { clip?: string | null; autoplay?: boolean; speed?: number } = {},
@@ -249,7 +258,11 @@ export function useFlipbook(
   const [state, setState] = useState<UseFlipbookResult>({ flipbook: null, status: source ? "loading" : "idle", error: null });
   const optsRef = useRef(options);
   optsRef.current = options;
-  const loadKey = JSON.stringify([options.format, options.normals, options.name, options.resolution, options.colors]);
+  // Every load option (not the playback ones) is part of the key, so changing any of them reloads.
+  const { clip: _c, autoplay: _a, speed: _s, ...keyOpts } = options;
+  const loadKey = JSON.stringify(keyOpts, (k, v) => (!k || !v || typeof v !== "object" || Array.isArray(v) ? v
+    : typeof URL !== "undefined" && v instanceof URL ? String(v)
+    : ArrayBuffer.isView(v) || v instanceof ArrayBuffer || "data" in v ? `#${objectKey(v)}` : v));
   useEffect(() => {
     if (!source) { setState({ flipbook: null, status: "idle", error: null }); return; }
     const ac = new AbortController();

@@ -195,6 +195,23 @@ await scenario("playground", "/playground-dist/index.html", async (page, check) 
   await sleep(300);
   check((await page.evaluate(() => window.ply2dPlayground.flip.clip)) === "idle", "clip select switches clip");
   await pixelStats(c, "playground-walker");
+  // "All frames" export: one PNG with every frame side by side; playback state is restored afterwards.
+  const ex = await page.evaluate(async () => {
+    const pg = window.ply2dPlayground;
+    let href = "";
+    const orig = HTMLAnchorElement.prototype.click;
+    HTMLAnchorElement.prototype.click = function () { href = this.href; };
+    const before = { clip: pg.flip.clip, playing: pg.flip.playing };
+    document.getElementById("exFrames").click();
+    await new Promise((r) => setTimeout(r, 50));
+    HTMLAnchorElement.prototype.click = orig;
+    const img = new Image();
+    await new Promise((r, j) => { img.onload = r; img.onerror = j; img.src = href; });
+    const cv = document.getElementById("stage");
+    return { ok: img.width === cv.width * pg.flip.frames.length && img.height === cv.height, clip: pg.flip.clip === before.clip, playing: pg.flip.playing === before.playing };
+  });
+  check(ex.ok, "all-frames export is one PNG with every frame");
+  check(ex.clip && ex.playing, "all-frames export restores playback state");
   await drag(page, "#stage", -160, 30);
   await sleep(200);
   await page.click('[data-model="lamp"]');

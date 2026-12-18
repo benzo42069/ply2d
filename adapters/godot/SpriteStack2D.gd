@@ -97,6 +97,7 @@ var _seq: PackedInt32Array = PackedInt32Array()
 var _seq_pos: int = 0
 var _loops: int = 0
 var _repeat: int = 0
+var _rest_first := false
 var _frame_acc: float = 0.0
 
 var _initial_yaw: float = 0.0
@@ -246,6 +247,8 @@ func play(clip_name: String = "") -> void:
 		_seq = fwd + rev.slice(1, rev.size() - 1)
 	elif direction == "pingpong_reverse" and rev.size() > 1:
 		_seq = rev + fwd.slice(1, fwd.size() - 1)
+	# Finite ping-pong clips come to rest on their first frame, like createFlipbook.
+	_rest_first = direction == "pingpong" or direction == "pingpong_reverse"
 	clip = clip_name
 	_seq_pos = 0
 	_loops = 0
@@ -276,6 +279,8 @@ func _advance_frames(dt_ms: float) -> void:
 			if _repeat > 0 and _loops >= _repeat:
 				playing = false
 				_frame_acc = 0.0
+				if _rest_first:
+					_seq_pos = 0
 				break
 			_seq_pos = 0
 	var tex := frame_sheets[_seq[_seq_pos]]

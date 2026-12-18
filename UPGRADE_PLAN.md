@@ -220,8 +220,27 @@ Phase 7).
 - Final whole-branch review by a fresh reviewer agent against this entire plan.
 - Version bump to 0.2.0.
 
+**Final review follow-up (fresh reviewer, whole branch).** Confirmed and fixed:
+`parseAsepriteFrames` had no limits (`maxFrames`, `maxCells`; identical frames now share one Volume);
+`parseVoxFrames` was unbounded on the model-list path and for far-apart scene-graph voxels
+(`maxCells` on both paths, `maxFrames` on the model-list path); `renderStackFrame` and its types were
+not exported from `ply2d`; adapters ended finite ping-pong clips on a different frame than
+`createFlipbook`; README/package links now point at the fork; playground revokes download URLs,
+ignores superseded loads and gained the "All frames" export. Suspicions fixed too: worker resends a
+volume after `computeAO` re-bakes it, worker volume cap raised to 1024 (flipbooks don't thrash), CLI
+parses frames before writing and writes held frames once (loaders share their Volume), `useFlipbook`
+reloads on any load-option change.
+
+**Dark-background shadows (added in Phase 6, not in the original plan).** e2e screenshots showed
+ground shadows lighter than dark opaque backgrounds (luminance < 110), so default renders on those
+backgrounds changed. This deviates from rule 1 and is listed under *Fixed* in the CHANGELOG; light
+and transparent backgrounds are unchanged. The 0.1.x look stays available: controller `shadow`
+colours and the new scene `shadowColors` option (verified byte-identical to 0.1.1).
+
 ## Out of scope (decide later)
 
 - Widening pick IDs beyond 511 (needs a 32-bit `idBuf`).
 - WASM/SIMD rasterizer.
 - Porting shading/AO/glow into the Godot/Unity/Phaser adapters.
+- Compiling and running the Godot and Unity adapters (syntax-checked only in this environment).
+- e2e drag on the React stacks and a run of `examples/react.tsx` itself.

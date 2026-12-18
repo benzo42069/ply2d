@@ -12,12 +12,12 @@
   "controller": {
     "baseline": 8194,
     "limit": 9184,
-    "note": "+0.9 KiB over v0.1.1: Phase 1 reset/observer fixes, Phase 2 shading/ao options, Phase 3 postProcess, Phase 4 frames + wake-up subscription, Phase 5 headless onFrame mode (worker) and zero-copy present. Phase 6: dark-background shadow colours (bug fix, ~0.05-0.07 KiB)."
+    "note": "+0.97 KiB over v0.1.1: Phase 1 reset/observer fixes, Phase 2 shading/ao options, Phase 3 postProcess, Phase 4 frames + wake-up subscription, Phase 5 headless onFrame mode (worker) and zero-copy present. Phase 6: dark-background shadow colours (bug fix, ~0.05-0.07 KiB)."
   },
   "index-all": {
     "baseline": 14044,
     "limit": 15184,
-    "note": "+1.05 KiB over v0.1.1 for the whole root export: everything in core+cache and controller notes, plus renderStackFrame/DEFAULT_SHADING/FrameSource exports. Phase 6: dark-background shadow colours (bug fix, ~0.05-0.07 KiB)."
+    "note": "+1.11 KiB over v0.1.1 for the whole root export: everything in the core+cache and controller notes, plus the renderStackFrame/StackFrameState/StackFrameReport/DEFAULT_SHADING/FrameSource exports and dark-background shadow colours (Phase 6 bug fix)."
   },
   "scene": {
     "baseline": 7202,
@@ -35,8 +35,8 @@
   },
   "react": {
     "baseline": 21042,
-    "limit": 25422,
-    "note": "Measured as initial load (lazy chunks excluded) since Phase 3. Growth over v0.1.1 (+2.9 KiB): SpriteScene bundles the scene fixes (+1.9), core changes (+0.6), lazy-loading glue for shading/ao/glow (+0.4). ply2d/shading and ply2d/post load on demand. Phase 4: frames prop + useFlipbook hook (+0.6 KiB); ply2d/anim loads lazily. Phase 6: dark-background shadow colours (bug fix, ~0.05-0.07 KiB)."
+    "limit": 25600,
+    "note": "Measured as initial load (lazy chunks excluded) since Phase 3. Growth over v0.1.1 is about +4.4 KiB: the SpriteScene component bundles the scene fixes (cached-entity shadows, lazy picking, ~1.9 KiB) and core shading/AO hooks (~0.6), lazy-loading glue for shading/ao/glow (~0.4), the frames prop + useFlipbook hook with its static loadFrames path (~0.6, ply2d/anim loads lazily), controller changes shared with the controller entry (~0.9: worker-ready onFrame mode, zero-copy present, dark-background shadow colours), and the final-review fixes (scene shadowColors, deduplicated manifest frames, useFlipbook reload key; ~0.15). Limit = baseline + 4.5 KiB."
   },
   "importers": {
     "baseline": 20243,

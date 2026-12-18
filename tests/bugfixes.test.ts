@@ -232,4 +232,19 @@ describe("shadows on dark backgrounds", () => {
     expect(darkBackgroundShadows(0)).toBeNull();
     expect(resolveShadow(true, packRgba(244, 242, 236), 0, 0, 0.68)!.nearCol).toBe(packRgba(196, 202, 212));
   });
+
+  it("scene shadowColors overrides the defaults (and restores the 0.1.x look on dark backgrounds)", async () => {
+    const { createScene } = await import("../src/scene.js");
+    const { packRgba } = await import("../src/index.js");
+    const night = packRgba(20, 22, 34);
+    const render = (shadowColors?: [number, number]) => {
+      const scene = createScene(64, 64, { background: night, ...(shadowColors ? { shadowColors } : {}) });
+      scene.add({ id: "car", volume: makeCar(), x: 0, y: 0 });
+      scene.render();
+      return new Set(Array.from(scene.stage.buf32));
+    };
+    const legacy = [packRgba(204, 210, 218), packRgba(228, 232, 238)] as [number, number];
+    expect(render().has(legacy[0])).toBe(false);
+    expect(render(legacy).has(legacy[0])).toBe(true);
+  });
 });

@@ -72,6 +72,29 @@ function buildAnimatedVox(): Uint8Array {
   return voxFile(cat(m0, m1, graph));
 }
 
+
+/** One image layer, frame 0 holds it, every other frame is empty (hostile-input shape). */
+function buildEmptyFramesAse(n: number, size: number): Uint8Array {
+  const layerChunk = 6 + 18 + 1;
+  const frame0 = 16 + layerChunk;
+  const total = 128 + frame0 + (n - 1) * 16;
+  const b = new Uint8Array(total); const dv = new DataView(b.buffer);
+  dv.setUint32(0, total, true); dv.setUint16(4, 0xa5e0, true); dv.setUint16(6, n, true);
+  dv.setUint16(8, size, true); dv.setUint16(10, size, true); dv.setUint16(12, 32, true);
+  let off = 128;
+  for (let f = 0; f < n; f++) {
+    const sz = f === 0 ? frame0 : 16;
+    dv.setUint32(off, sz, true); dv.setUint16(off + 4, 0xf1fa, true); dv.setUint16(off + 8, 100, true);
+    dv.setUint32(off + 12, f === 0 ? 1 : 0, true);
+    if (f === 0) {
+      const c = off + 16; dv.setUint32(c, layerChunk, true); dv.setUint16(c + 4, 0x2004, true);
+      const d = c + 6; dv.setUint16(d, 1, true); b[d + 12] = 255; dv.setUint16(d + 16, 1, true); b[d + 18] = 76;
+    }
+    off += sz;
+  }
+  return b;
+}
+
 describe("animation import", () => {
   it("parseAsepriteFrames returns every frame with durations, tags and linked cels resolved", async () => {
     const bytes = buildAnimatedAse();
@@ -126,6 +149,49 @@ describe("animation import", () => {
     expect(new Set(huge.frames).size).toBe(1);
     expect(performance.now() - t0).toBeLessThan(2000);
     expect(() => parseVoxFrames(voxFile(cat(m0, graph(5))), { normals: false, maxVoxels: 1 })).toThrow(RangeError);
+    // CLI --frames writes held frames once; loadFrames shares their Volume again.
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ply2d-held-"));
+    try {
+      fs.writeFileSync(path.join(dir, "held.vox"), voxFile(cat(m0, graph(10))));
+      const cliPath = path.resolve(import.meta.dirname, "..", "dist", "cli.js");
+      execFileSync(process.execPath, [cliPath, "convert", path.join(dir, "held.vox"), "-o", path.join(dir, "out"), "--frames"]);
+      const manifest = JSON.parse(fs.readFileSync(path.join(dir, "out", "held.stack.json"), "utf8"));
+      expect(manifest.frames.files.length).toBe(11);
+      expect(new Set(manifest.frames.files.map((f: { slices: string }) => f.slices)).size).toBe(2);
+      expect(fs.readdirSync(path.join(dir, "out")).filter((f) => f.endsWith("_slices.png")).length).toBe(2);
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("parseAsepriteFrames shares volumes between identical frames and bounds hostile files", async () => {
+    const t0 = performance.now();
+    const { frames } = await parseAsepriteFrames(buildEmptyFramesAse(2000, 512), { normals: false });
+    expect(frames.length).toBe(2000);
+    expect(new Set(frames).size).toBe(1);
+    expect(performance.now() - t0).toBeLessThan(2000);
+    await expect(parseAsepriteFrames(buildEmptyFramesAse(5000, 8), { normals: false })).rejects.toThrow(RangeError);
+    await expect(parseAsepriteFrames(buildEmptyFramesAse(10, 8), { normals: false, maxFrames: 9 })).rejects.toThrow(RangeError);
+    // Distinct frames count towards maxCells (4 distinct 3x3x2 frames = 72 cells).
+    await expect(parseAsepriteFrames(buildAnimatedAse(), { normals: false, maxCells: 71 })).rejects.toThrow(RangeError);
+    expect((await parseAsepriteFrames(buildAnimatedAse(), { normals: false, maxCells: 72 })).frames.length).toBe(4);
+  });
+
+  it("parseVoxFrames bounds grid cells on both the model-list and scene-graph paths", () => {
+    const t0 = performance.now();
+    // No scene graph: one 200^3 SIZE followed by tiny models would allocate 12 full grids.
+    const models = [model([200, 200, 200], [[0, 0, 0, 1]])];
+    for (let i = 1; i < 12; i++) models.push(model([1, 1, 1], [[0, 0, 0, 1]]));
+    expect(() => parseVoxFrames(voxFile(cat(...models)), { normals: false })).toThrow(RangeError);
+    expect(parseVoxFrames(voxFile(cat(...models.slice(1, 4))), { normals: false, maxFrames: 2 }).frames.length).toBe(2);
+    // Scene graph: two voxels very far apart make a huge shared bounding box.
+    const m0 = model([1, 1, 1], [[0, 0, 0, 10]]);
+    const trn = (id: number, child: number, fr: Array<Array<[string, string]>>) => vchunk("nTRN", cat(i32(id), dict([]), i32(child, -1, 0, fr.length), ...fr.map((f) => dict(f))));
+    const far = cat(trn(0, 1, [[]]), vchunk("nGRP", cat(i32(1), dict([]), i32(1, 2))),
+      trn(2, 3, [[["_f", "0"], ["_t", "0 0 0"]], [["_f", "1"], ["_t", "9000 9000 0"]]]),
+      vchunk("nSHP", cat(i32(3), dict([]), i32(1), i32(0), dict([]))));
+    expect(() => parseVoxFrames(voxFile(cat(m0, far)), { normals: false })).toThrow(RangeError);
+    expect(performance.now() - t0).toBeLessThan(2000);
   });
 
   it("parseVoxFrames treats multiple models without a scene graph as frames", () => {

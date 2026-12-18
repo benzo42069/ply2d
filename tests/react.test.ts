@@ -24,11 +24,23 @@ describe("React adapter", () => {
     document.body.appendChild(container);
     const root = createRoot(container);
     let hookOut: ReturnType<typeof useFlipbook> | null = null;
-    function Probe() { hookOut = useFlipbook(f0, { clip: null }); return null; }
+    let slices: number | undefined;
+    let renders = 0;
+    function Probe() { renders++; hookOut = useFlipbook(f0, { clip: null, slices, normalsMap: null }); return null; }
     await act(async () => { root.render(createElement(Probe)); });
     for (let i = 0; i < 10; i++) await act(async () => { await new Promise((r) => setTimeout(r, 2)); });
     expect(hookOut!.status).toBe("ready");
     expect(hookOut!.flipbook!.frames.length).toBe(1);
+    // Re-rendering with equal options keeps the flipbook; changing any load option (here `slices`) reloads.
+    const first = hookOut!.flipbook;
+    await act(async () => { root.render(createElement(Probe)); });
+    for (let i = 0; i < 5; i++) await act(async () => { await new Promise((r) => setTimeout(r, 2)); });
+    expect(hookOut!.flipbook).toBe(first);
+    slices = 3;
+    await act(async () => { root.render(createElement(Probe)); });
+    for (let i = 0; i < 10; i++) await act(async () => { await new Promise((r) => setTimeout(r, 2)); });
+    expect(renders).toBeGreaterThan(2);
+    expect(hookOut!.flipbook).not.toBe(first);
     const { createFlipbook } = await import("../src/anim.js");
     const fb = createFlipbook({ frames: [f0, f1], autoplay: false });
     const ref = createRef<SpriteStackHandle>();

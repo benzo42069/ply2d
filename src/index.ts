@@ -45,6 +45,9 @@ export {
 } from "./raster.js";
 export {
   createSpriteStack,
+  renderStackFrame,
+  type StackFrameState,
+  type StackFrameReport,
   type SpriteStackOptions,
   type SpriteStackController,
   type SpriteStackPose,

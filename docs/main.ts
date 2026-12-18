@@ -121,7 +121,9 @@ function bakeAO() {
   for (const f of frames) computeAO(f, { strength: val("aoStrength") });
 }
 
+let loadSeq = 0;
 async function load() {
+  const my = ++loadSeq; // a newer load (e.g. a second quick drop) supersedes this one
   err.textContent = "";
   debris.clear();
   try {
@@ -131,11 +133,12 @@ async function load() {
       else { frames = d.frames; flip = createFlipbook({ frames: d.frames, clips: d.clips, durations: d.durations, clip: d.clips[0].name }); }
     } else {
       const loaded = await loadFrames(source.file, { slices: val("slices"), normals: true, resolution: 40, colors: 32, fill: true });
+      if (my !== loadSeq) return;
       frames = loaded.frames;
       flip = frames.length > 1 ? createFlipbook({ ...loaded }) : null;
     }
   } catch (e) {
-    err.textContent = e instanceof Error ? e.message : String(e);
+    if (my === loadSeq) err.textContent = e instanceof Error ? e.message : String(e);
     return;
   }
   bakeAO();
@@ -203,9 +206,11 @@ $("restore").addEventListener("click", () => void load());
 
 const download = (name: string, data: Uint8Array | string, type = "image/png") => {
   const a = document.createElement("a");
-  a.href = typeof data === "string" ? data : URL.createObjectURL(new Blob([data as BlobPart], { type }));
+  const url = typeof data === "string" ? data : URL.createObjectURL(new Blob([data as BlobPart], { type }));
+  a.href = url;
   a.download = name;
   a.click();
+  if (url !== data) setTimeout(() => URL.revokeObjectURL(url), 10_000);
 };
 $("exStrip").addEventListener("click", async () => {
   const vol = current();
@@ -222,6 +227,28 @@ $("exSheet").addEventListener("click", async () => {
   const o = options();
   const sheet = renderSpriteSheet(vol, { directions: 16, squash: o.squash, light: makeLight(o.lightDir, o.squash, { shading: o.shading }), shadow: o.shadow });
   download(`${vol.name}_sheet_16.png`, await encodePng(sheet));
+});
+// Every animation frame at the current view, side by side in one PNG (import into a GIF tool as a sprite sheet).
+$("exFrames").addEventListener("click", async () => {
+  const n = flip ? flip.frames.length : 1;
+  const w = canvas.width, h = canvas.height;
+  const strip = document.createElement("canvas");
+  strip.width = w * n; strip.height = h;
+  const g = strip.getContext("2d")!;
+  const saved = flip ? { clip: flip.clip, frame: flip.frame, playing: flip.playing } : null;
+  for (let i = 0; i < n; i++) {
+    flip?.seek(i);
+    ctrl.render();
+    g.drawImage(canvas, i * w, 0);
+  }
+  if (flip && saved) {
+    // Seeking outside a clip leaves it, so switch back to the clip before restoring the frame.
+    if (saved.clip !== null) flip.play(saved.clip);
+    flip.seek(saved.frame);
+    if (saved.playing) flip.play(); else flip.pause();
+  }
+  ctrl.render();
+  download(`${current()?.name ?? "frames"}_frames_${n}.png`, strip.toDataURL("image/png"));
 });
 $("exPng").addEventListener("click", () => download(`${current()?.name ?? "frame"}.png`, canvas.toDataURL("image/png")));
 

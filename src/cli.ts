@@ -185,11 +185,20 @@ async function main() {
   }
 
   if (cmd === "convert") {
+    let anim: { frames: Volume[]; durations?: number[]; clips?: NonNullable<SpriteStackManifest["frames"]>["clips"] } | undefined;
     if (flags.frames) {
-      // Validate before writing anything.
+      // Validate and parse before writing anything.
       const ext = path.extname(absIn).toLowerCase();
       if (ext !== ".ase" && ext !== ".aseprite" && ext !== ".vox") throw new Error("--frames needs an animated .aseprite/.ase or .vox input");
       if (flags.frame !== undefined) throw new Error("--frames exports every frame; drop --frame");
+      const inBytes = new Uint8Array(fs.readFileSync(absIn));
+      const frameNormals = flags.normals !== false;
+      if (ext === ".ase" || ext === ".aseprite") {
+        const a = await parseAsepriteFrames(inBytes, { name: vol.name, normals: frameNormals });
+        anim = { frames: a.frames, durations: a.durations, clips: a.tags.map((t) => ({ name: t.name, from: t.from, to: t.to, direction: t.direction, repeat: t.repeat })) };
+      } else {
+        anim = { frames: parseVoxFrames(inBytes, { name: vol.name, normals: frameNormals }).frames };
+      }
     }
     const outDir = path.resolve(typeof flags.out === "string" && flags.out ? flags.out : ".");
     fs.mkdirSync(outDir, { recursive: true });
@@ -216,21 +225,16 @@ async function main() {
       fs.writeFileSync(path.join(outDir, files.sheet), await encodePng(sheet));
     }
     encoded.manifest.files = files;
-    if (flags.frames) {
-      const ext = path.extname(absIn).toLowerCase();
-      const inBytes = new Uint8Array(fs.readFileSync(absIn));
-      let anim: { frames: Volume[]; durations?: number[]; clips?: NonNullable<SpriteStackManifest["frames"]>["clips"] };
-      if (ext === ".ase" || ext === ".aseprite") {
-        const a = await parseAsepriteFrames(inBytes, { name: vol.name, normals: wantNormals });
-        anim = { frames: a.frames, durations: a.durations, clips: a.tags.map((t) => ({ name: t.name, from: t.from, to: t.to, direction: t.direction, repeat: t.repeat })) };
-      } else {
-        anim = { frames: parseVoxFrames(inBytes, { name: vol.name, normals: wantNormals }).frames };
-      }
+    if (anim) {
       // Remove frame files left by an earlier export of the same model.
       const stale = new RegExp(`^${vol.name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}_f\\d+_(slices|normals|materials|emissive)\\.png$`);
       for (const f of fs.readdirSync(outDir)) if (stale.test(f)) fs.rmSync(path.join(outDir, f), { force: true });
       const frameFiles: NonNullable<SpriteStackManifest["frames"]>["files"] = [];
+      // Frames that share a Volume (held keys, linked or empty frames) share one set of files.
+      const written = new Map<Volume, (typeof frameFiles)[number]>();
       for (let i = 0; i < anim.frames.length; i++) {
+        const prev = written.get(anim.frames[i]);
+        if (prev) { frameFiles.push(prev); continue; }
         const fe = encodeStrip(anim.frames[i], { normals: wantNormals, materials: true, emissive: true });
         const base = `${vol.name}_f${i}`;
         const ff: (typeof frameFiles)[number] = { slices: `${base}_slices.png` };
@@ -238,6 +242,7 @@ async function main() {
         if (fe.normals) { ff.normals = `${base}_normals.png`; fs.writeFileSync(path.join(outDir, ff.normals), await encodePng(fe.normals)); }
         if (fe.materials) { ff.materials = `${base}_materials.png`; fs.writeFileSync(path.join(outDir, ff.materials), await encodePng(fe.materials)); }
         if (fe.emissive) { ff.emissive = `${base}_emissive.png`; fs.writeFileSync(path.join(outDir, ff.emissive), await encodePng(fe.emissive)); }
+        written.set(anim.frames[i], ff);
         frameFiles.push(ff);
       }
       // Frame 0 is also the manifest's main strip so readers without animation support still work.
@@ -250,7 +255,7 @@ async function main() {
       }
       encoded.manifest.files = { ...frameFiles[0], ...(files.sheet ? { sheet: files.sheet } : {}) };
       encoded.manifest.frames = { files: frameFiles, ...(anim.durations ? { durations: anim.durations } : {}), ...(anim.clips?.length ? { clips: anim.clips } : {}) };
-      process.stdout.write(`wrote ${frameFiles.length} animation frames\n`);
+      process.stdout.write(`wrote ${frameFiles.length} animation frames (${written.size} distinct)\n`);
     }
     const manifestName = `${vol.name}.stack.json`;
     fs.writeFileSync(path.join(outDir, manifestName), JSON.stringify(encoded.manifest, null, 2) + "\n");

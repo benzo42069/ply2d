@@ -20,9 +20,10 @@ Everything new is opt-in: with default options every render is byte-for-byte ide
 - **Animation** (`ply2d/anim`): `createFlipbook` (clips, ping-pong, repeat, speed, events,
   `subscribe`), `createTimeline` (GSAP-style positions, 17 easings + `steps(n)`, events, loop, yoyo,
   seek), `controllerTarget(ctrl)`.
-- **Frame import**: `parseAsepriteFrames` (frames, durations, tags), `parseVoxFrames` (MagicaVoxel
-  animation keys, shared bounds, `maxFrames` / `maxVoxels` limits), `loadFrames(source)`; manifest
-  `frames` block; CLI `convert --frames`.
+- **Frame import**: `parseAsepriteFrames` (frames, durations, tags; `maxFrames` / `maxCells` limits),
+  `parseVoxFrames` (MagicaVoxel animation keys, shared bounds, `maxFrames` / `maxVoxels` / `maxCells`
+  limits), `loadFrames(source)`; manifest `frames` block; CLI `convert --frames`. Identical frames
+  (held keys, empty or linked frames) share one `Volume` and one set of exported files.
 - **`FrameSource`** in the controller (`frames`), scene entities (`frames`) and React
   (`frames` prop, `useFlipbook(src, { clip })`).
 - **Voxel editing** (`ply2d/edit`): `editVolume(vol)` with `get`, `set`, `remove`, `carveSphere`,
@@ -32,10 +33,10 @@ Everything new is opt-in: with default options every render is byte-for-byte ide
 - **Worker rendering** (`ply2d/worker`): `createWorkerSpriteStack(canvas, opts)` on an
   `OffscreenCanvas`, with backpressure and volume lifetime management; `ply2d/worker-runtime`
   (`createWorkerRuntime`) for custom workers; `renderStackFrame` and the controller's headless
-  `onFrame` mode.
+  `onFrame` mode. `renderStackFrame`, `StackFrameState` and `StackFrameReport` are exported from `ply2d`.
 - **Relightable cache**: `createRelightableCache(volume, opts)` re-shades cached angles when the light
   or shading changes instead of re-baking.
-- `bakeShadowPoints` and `MAX_SCENE_ENTITIES` (`ply2d/scene`); `ShadowOptions.baked`;
+- `bakeShadowPoints`, `MAX_SCENE_ENTITIES` and the `shadowColors` option (`ply2d/scene`); `ShadowOptions.baked`;
   `BlitCachedOptions.id` / `writeMeta`; `TurntableCache.quantize`; `SpanSprite.flags` / `hasEmissive`.
 - Adapters: Godot `load_manifest` reads `frames` + `play(clip)`; Phaser `setFrames` / `play` /
   `pause`; Unity `frameStrips` / `Play` / `Pause`.
@@ -51,7 +52,9 @@ Everything new is opt-in: with default options every render is byte-for-byte ide
 - Controller: `update({ pauseOffscreen })` now takes effect after creation; no observer is created
   after `destroy()`; the reset logic is shared between `R` and `reset()`.
 - Ground shadows on dark opaque backgrounds are now darker than the background (they used to be light
-  grey). Light and transparent backgrounds keep their exact 0.1.x colours.
+  grey). Light and transparent backgrounds keep their exact 0.1.x colours. To keep the 0.1.x look on
+  dark backgrounds, pass explicit colours: controller `shadow: { near: "#c4cad4", far: "#dee2ea" }`, scene
+  `shadowColors: [packRgba(204, 210, 218), packRgba(228, 232, 238)]`.
 
 ### Changed
 
@@ -65,10 +68,13 @@ Everything new is opt-in: with default options every render is byte-for-byte ide
 - Public API changes are additive. New optional fields on `Volume`, `Light`, `DrawContext`,
   `ShadowOptions`, `SpanSprite`, `TurntableCache` and the manifest are ignored by older code.
 - Size (initial load, gzip, same method both versions): renderer 9.4 → 10.0 KiB, renderer + cache
-  10.5 → 11.3 KiB, controller 8.0 → 8.9 KiB, scene 7.0 → 9.1 KiB, React 20.6 → 24.8 KiB. New features
+  10.5 → 11.3 KiB, controller 8.0 → 8.9 KiB, scene 7.0 → 9.2 KiB, React 20.6 → 25.0 KiB. New features
   live in their own subpaths.
-- Performance: every benchmark doing the same work as 0.1.1 is within ±5% (interleaved A/B). Cached
-  scene entities with a `volume` now draw shadows (about 2.5 µs each); `shadow: false` opts out.
+- Performance: benchmarks doing the same work as 0.1.1 showed no consistent regression in interleaved
+  A/B runs (run-to-run noise on a shared 2-core machine is about ±10%). Cached scene entities with a
+  `volume` now draw shadows (about 2.5–5 µs each); `shadow: false` opts out.
+- One flipbook shared by several controllers or `<SpriteStack>`s advances once per consumer per
+  frame; give each its own flipbook (frames can be shared).
 
 ### Tooling
 

@@ -259,15 +259,57 @@ export interface AsepriteFrames {
   tags: AsepriteTag[];
 }
 
-/** Parse every frame of an Aseprite file into volumes, with per-frame durations and tags. */
-export async function parseAsepriteFrames(input: Uint8Array | ArrayBuffer, opts: Omit<ParseAsepriteOptions, "frame"> = {}): Promise<AsepriteFrames> {
+/** Options for `parseAsepriteFrames`. */
+export interface ParseAsepriteFramesOptions extends Omit<ParseAsepriteOptions, "frame"> {
+  /** Maximum number of frames; larger files throw a `RangeError` (default 4096). */
+  maxFrames?: number;
+  /**
+   * Maximum total voxel cells (width x height x layers) across the distinct frame volumes; larger
+   * files throw a `RangeError` (default 67,108,864, about 400 MB of volume data).
+   */
+  maxCells?: number;
+}
+
+/**
+ * Parse every frame of an Aseprite file into volumes, with per-frame durations and tags. Frames with
+ * identical cels (empty frames, or frames made only of linked cels) share one `Volume` object.
+ */
+export async function parseAsepriteFrames(input: Uint8Array | ArrayBuffer, opts: ParseAsepriteFramesOptions = {}): Promise<AsepriteFrames> {
   const bytes = input instanceof Uint8Array ? input : new Uint8Array(input);
   if (!isAsepriteBytes(bytes)) throw new Error("Invalid Aseprite header (expected magic 0xA5E0)");
-  const count = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength).getUint16(6, true);
+  const dv = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  const count = dv.getUint16(6, true);
+  const maxFrames = opts.maxFrames ?? 4096;
+  if (count > maxFrames) throw new RangeError(`Aseprite file has ${count} frames, more than maxFrames (${maxFrames})`);
   const file = await readAseprite(bytes, Math.max(0, count - 1));
   const kept = keptLayers(file, !!opts.includeHidden);
   const name = opts.name ?? "aseprite";
+  const maxCells = opts.maxCells ?? 67_108_864;
+  const cellsPerFrame = file.width * file.height * kept.length;
+  const celIds = new Map<RawCel, number>();
+  const byKey = new Map<string, Volume>();
+  let cells = 0;
   const frames: Volume[] = [];
-  for (let f = 0; f < file.frameCount; f++) frames.push(frameVolume(file, f, kept, `${name}#${f}`, opts.normals ?? true));
+  for (let f = 0; f < file.frameCount; f++) {
+    const cels = file.frameCels[f];
+    let key = "";
+    for (const li of kept) {
+      const cel = cels.get(li);
+      let id = 0;
+      if (cel) {
+        id = celIds.get(cel) ?? 0;
+        if (!id) { id = celIds.size + 1; celIds.set(cel, id); }
+      }
+      key += id + ",";
+    }
+    let vol = byKey.get(key);
+    if (!vol) {
+      cells += cellsPerFrame;
+      if (cells > maxCells) throw new RangeError(`Aseprite animation exceeds ${maxCells} voxel cells across distinct frames (raise opts.maxCells)`);
+      vol = frameVolume(file, f, kept, `${name}#${f}`, opts.normals ?? true);
+      byKey.set(key, vol);
+    }
+    frames.push(vol);
+  }
   return { frames, durations: file.durations, tags: file.tags };
 }

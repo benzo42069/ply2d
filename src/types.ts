@@ -168,6 +168,41 @@ export interface Stage {
   clearFull(bgCol?: number): void;
   setPixel(x: number, y: number, col: number, depth: number, rawId?: number, emissive?: number): boolean;
   pick(x: number, y: number): StagePickResult | null;
+  /** Optional surface buffer for `ply2d/lights` (set by `enableGBuffer`; absent by default). */
+  gbuf?: GBuffer | null;
+}
+
+/** Called by the rasterizer once per drawn span while a G-buffer is enabled. */
+export type GBufferSpan = (
+  vol: Volume, M: Mat3, i0: number, i1: number, uFp: number, vFp: number, depth: number,
+  duFp: number, dvFp: number, dd: number, sBase: number, strideU: number, strideV: number, id: number,
+) => void;
+
+/**
+ * Per-pixel surface data for deferred lighting: world normal (x, y, z as int8, length 127), unlit
+ * albedo (packed RGBA, 0 = not lit) and the pick id the surface was drawn with.
+ */
+export interface GBuffer {
+  normal: Int8Array;
+  albedo: Uint32Array;
+  id: Uint16Array;
+  /** The colour each recorded pixel was drawn with; anything drawn over it later is not lit. */
+  drawn: Uint32Array;
+  span: GBufferSpan;
+  /** A G-buffer like this one for a new (e.g. resized) stage. */
+  rebind(stage: Stage): GBuffer;
+}
+
+/** Screen projection of a rendered frame, passed to `postProcess` hooks (world -> stage pixels). */
+export interface RenderView {
+  originX: number;
+  originY: number;
+  squash: number;
+  lift: number;
+  sinE: number;
+  cosE: number;
+  /** Stage pixels per world unit (controller `detail`; default 1). */
+  scale?: number;
 }
 
 export interface Light {
@@ -208,6 +243,8 @@ export interface DrawInstance {
   swayX?: number;
   swayY?: number;
   swayPow?: number;
+  /** Slice sampling step multiplier (default 1). Use `1 / k` when drawing with a matrix scaled by `k`. */
+  sliceStep?: number;
 }
 
 export interface ShadowInstance extends DrawInstance {
@@ -246,6 +283,8 @@ export interface ShadowOptions {
    * Merged with `instances` (overlaps keep the nearer shade) before the colour pass.
    */
   baked?: ReadonlyArray<{ x: number; y: number; points: Int16Array }>;
+  /** Pixels per voxel when drawing at detail k (each voxel stamps a k x k block; default 1). */
+  scale?: number;
 }
 
 export interface OutlineOptions {

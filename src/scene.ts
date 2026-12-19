@@ -6,6 +6,7 @@ import type {
   FrameSource,
   Light,
   OutlineOptions,
+  RenderView,
   ShadingModel,
   ShadowInstance,
   ShadowOptions,
@@ -260,8 +261,11 @@ export interface SceneOptions {
   shading?: ShadingModel;
   /** Use entities' baked ambient occlusion when present (default `true`). */
   ao?: boolean;
-  /** Runs at the end of every `render()` (after `onAfterOutlines`), e.g. `(st) => applyBloom(st)`. */
-  postProcess?: (stage: Stage) => void;
+  /**
+   * Runs at the end of every `render()` (after `onAfterOutlines`), e.g. `(st) => applyBloom(st)`.
+   * `view` is the frame's projection, for `applyLighting` from `ply2d/lights`.
+   */
+  postProcess?: (stage: Stage, view: RenderView) => void;
 }
 
 export interface Scene {
@@ -279,7 +283,7 @@ export interface Scene {
   shadowColors?: [near: number, far: number];
   planeHysteresis: number;
   ao: boolean;
-  postProcess?: (stage: Stage) => void;
+  postProcess?: (stage: Stage, view: RenderView) => void;
   add(input: SceneEntityInput): SceneEntity;
   remove(id: string): boolean;
   get(id: string): SceneEntity | undefined;
@@ -531,12 +535,14 @@ export function createScene(aw: number, ah: number, opts: SceneOptions = {}): Sc
       }
       cachedHadLive = hasLiveAny;
       if (onAfterOutlines) onAfterOutlines(stage, q.originX, q.originY);
-      if (scene.postProcess) scene.postProcess(stage);
+      if (scene.postProcess) scene.postProcess(stage, { originX: q.originX, originY: q.originY, squash: camera.squash, lift: camera.lift, sinE: scene.light.sinE, cosE: scene.light.cosE });
       return q;
     },
     resize(newAw, newAh) {
       if (newAw === stage.aw && newAh === stage.ah) return;
+      const old = stage;
       stage = createStage(newAw, newAh);
+      if (old.gbuf) old.gbuf.rebind(stage); // keep ply2d/lights working after a resize
       cachedCount = 0;
     },
   };

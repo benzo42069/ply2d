@@ -163,6 +163,45 @@ debris.spawnVoxels(chunks, { M, bx: -(M[0] * px + M[1] * py), by: -(M[3] * px + 
 
 React: `const { flipbook } = useFlipbook("/hero.aseprite", { clip: "run" }); <SpriteStack frames={flipbook} />`.
 
+### Lighting and image quality (0.3)
+
+Dynamic lights work on the finished frame. Turn on the per-pixel surface buffer once, then light each frame from a `postProcess` hook, which receives the frame's projection:
+
+```ts
+import { packRgba } from "ply2d";
+import { createScene } from "ply2d/scene";
+import { enableGBuffer, applyLighting } from "ply2d/lights";
+import { applyBloom, applyGrade, GRADE_PRESETS } from "ply2d/post";
+
+const scene = createScene(288, 180, { background: packRgba(11, 16, 32) });
+enableGBuffer(scene.stage); // voxels drawn from now on record their normal and colour
+scene.postProcess = (stage, view) => {
+  applyLighting(stage, view, {
+    ambient: 0.45, // darken the sunlit frame for night
+    lights: [
+      { x: 0, y: 0, z: 18, color: "#ffb347", radius: 70, shadows: true }, // lantern with shadows
+      { x: -40, y: 10, z: 60, color: "#dfeaff", radius: 260, dir: [1, 0.2, -0.3], cone: 9, volumetric: 1.2 }, // searchlight beam
+    ],
+    fog: { color: "#1b2438", density: 0.5, height: 30 },
+    rim: { color: "#9fc4ff", intensity: 0.35, dir: [1, -1] },
+    spill: { radius: 12 }, // emissive voxels light their surroundings
+  });
+  applyBloom(stage);
+  applyGrade(stage, GRADE_PRESETS.moonlight);
+};
+```
+
+- **Point and spot lights**: colour, radius, intensity, cone and soft edge, optional screen-space shadows (surfaces between the light and a pixel block it) and `bands` for cel-style steps.
+- **Volumetric beams**: `volumetric` integrates each light along every pixel's view ray, so spot lights draw visible, dithered beams through the air.
+- **Fog, rim light and emissive spill**: height fog that thins with altitude, a bright edge on the side of each model facing the rim light, and light from glowing voxels falling on nearby surfaces.
+- **Colour grading**: `applyGrade` with exposure, contrast, saturation, gain, split toning, vignette and palette snapping (with ordered dither); presets `sunset`, `moonlight`, `bleach`, `nightVision`, `gameboy`, `noir`.
+- **Custom ground**: your own ground pass can register its pixels with `writeSurface(gb, i, albedo, nx, ny, nz, drawnColor)` so lights fall on it too. A pixel is lit only while it still shows the colour it was recorded with, so outlines, decals, particles and anything else painted over it stay unlit. Cached sprites are not lit (draw props live if lamps should reach them); `ambient` still darkens them.
+- **Upscaling**: `upscale(buf32, w, h, factor)` and `createUpscaler({ factor })` from `ply2d/upscale` run Scale2x, Scale3x or Scale4x, which round stair-stepped edges without blur or new colours. Controller: `createSpriteStack(canvas, { scale: 8, upscale: createUpscaler({ factor: 2 }) })`.
+- **Detail**: `createSpriteStack(canvas, { scale: 8, detail: 2 })` renders the turntable at twice the art resolution with twice the slice density, so rotated edges get finer steps while voxels keep their size. Lights keep working in world units (`RenderView.scale`); bloom radii stay in stage pixels. Use a `scale` that is a multiple of `detail × upscale factor`. React: `<SpriteStack detail={2} upscale={up} />`.
+- **Cost** (288×180, a slow 2-core VM): the README example lights a frame in about 4 ms; eight shadowed point lights about 3.5 ms. Volumetric beams are the expensive part: each beam is clipped to its own cone and integrated once per 2×2 block by default, so turn `volumetricScale` up or `volumetricSteps` down on phones.
+
+Everything here is opt-in. With no G-buffer enabled the rasterizer does exactly what it did in 0.2 (same pixels, same speed).
+
 ### Performance options (0.2)
 
 - `createWorkerSpriteStack(canvas, opts)` from `ply2d/worker` renders on an `OffscreenCanvas` in a Web Worker (input stays on the main thread; one frame in flight, so input never lags behind a slow frame). Falls back to the main thread where workers aren't available.
@@ -287,7 +326,9 @@ Every entrypoint is strict TypeScript (`.d.ts` included), pure ESM, and tree-sha
 | `ply2d` (`createSpriteStack`) | Interactive canvas controller (drag inertia, hover tilt, cursor light, shatter, reduced motion, off-screen pause, frames, headless mode) | 8.0 KiB | 8.9 KiB |
 | `ply2d/scene` | Camera, entity registry, pixel picking (incl. cached sprites), cached-entity shadows, 2D overlap separation, fixed-timestep loop | 7.0 KiB | 9.1 KiB |
 | `ply2d/shading` | `createShading`, six presets, `computeAO` | — | 1.7 KiB |
-| `ply2d/post` | `applyBloom` glow (sparse/dense, rings, dithering) | — | 2.8 KiB |
+| `ply2d/post` | `applyBloom` glow (sparse/dense, rings, dithering), `applyGrade` colour grading and presets | — | 3.7 KiB |
+| `ply2d/lights` | `enableGBuffer`, `applyLighting` (point/spot lights, screen-space shadows, volumetric beams, fog, rim, emissive spill), `writeSurface`, `unprojectPixel` | — | 5.0 KiB |
+| `ply2d/upscale` | `upscale`, `createUpscaler` (Scale2x/3x/4x, nearest) | — | 0.8 KiB |
 | `ply2d/anim` | `createFlipbook`, `createTimeline`, easings, `controllerTarget` | — | 3.0 KiB |
 | `ply2d/edit` | `editVolume` (carve/fill/paint with partial normal and AO updates) | — | 3.7 KiB |
 | `ply2d/fx` | Depth-sorted puffs, VFX strips, wires, voxel debris | 2.0 KiB | 3.0 KiB |
@@ -365,6 +406,8 @@ The original standalone skill stays intact under [`skills/sprite-stacking/`](htt
 - [Vanilla turntable](https://github.com/benzo42069/ply2d/blob/main/examples/vanilla/index.html) using procedural `createVolume`.
 - [React component](https://github.com/benzo42069/ply2d/blob/main/examples/react.tsx) with `maps`, `interactive`, and imperative `explode()`.
 - [Top-down 2.5D drift demo](https://github.com/benzo42069/ply2d/blob/main/examples/game-drift/index.html) with depth-sorted dust puffs and collision separation.
+- [Storm Keeper](https://github.com/benzo42069/ply2d/blob/main/examples/storm-keeper/index.html): the 0.3 showcase. A lighthouse island at night with rotating volumetric beams, lanterns with screen-space shadows, window spill, sea fog, rain, lightning, grading, a before/after slider and Scale2x/3x upscaling.
+- [Rotor wash](https://github.com/benzo42069/ply2d/blob/main/examples/helicopter/index.html): a flyable helicopter whose downwash flattens procedural grass, scours snow and kicks up sand, with an exploded view of the stacked slices.
 - [Model importer script](https://github.com/benzo42069/ply2d/blob/main/examples/import-models.ts) loading `.glb`, `.obj`, `.vox`, and `.aseprite` into volumes and PNG strips.
 - Browse or submit spinning sprites at [sprite-stacking.dev/gallery](https://sprite-stacking.dev/gallery).
 

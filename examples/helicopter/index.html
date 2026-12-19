@@ -1,0 +1,112 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>ply2d · Rotor wash</title>
+    <meta name="claude:search" content="A playable pixel-art helicopter demo built with the ply2d sprite-stacking engine. Fly a voxel helicopter over grass, snow or sand and watch the rotor wash flatten grass, scour snow and kick up dust, by day, dusk or night. Includes an exploded view of the stacked sprite slices and a live technical breakdown of the renderer." />
+    <style>
+      :root { --bg: #0d1017; --panel: #151a24; --line: #232a38; --ink: #e8ebf2; --mute: #8a93a6; --acc: #f0c040; }
+      * { box-sizing: border-box; }
+      html, body { margin: 0; background: var(--bg); color: var(--ink); font: 14px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif; }
+      main { max-width: 1100px; margin: 0 auto; padding: 16px 14px 40px; }
+      header { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; flex-wrap: wrap; margin-bottom: 10px; }
+      h1 { font-size: 20px; margin: 0; letter-spacing: 0.01em; }
+      h1 span { color: var(--acc); }
+      .tag { color: var(--mute); font-size: 12px; }
+      .stage { position: relative; border-radius: 10px; overflow: hidden; background: #000; border: 1px solid var(--line); touch-action: none; user-select: none; -webkit-user-select: none; }
+      #view { display: block; width: 100%; height: auto; image-rendering: pixelated; image-rendering: crisp-edges; aspect-ratio: 288 / 180; }
+      .hud { position: absolute; left: 8px; top: 8px; font: 11px/1.35 ui-monospace, SFMono-Regular, Menlo, monospace; color: #fff; background: rgba(8, 10, 16, 0.55); padding: 5px 7px; border-radius: 6px; pointer-events: none; white-space: pre; }
+      .pilot { position: absolute; right: 8px; top: 8px; font: 600 11px ui-monospace, monospace; padding: 4px 8px; border-radius: 6px; background: rgba(240, 192, 64, 0.9); color: #1a1406; pointer-events: none; }
+      .pilot.off { background: rgba(120, 200, 255, 0.9); color: #04121c; }
+      .joy { position: absolute; left: 14px; bottom: 14px; width: 104px; height: 104px; border-radius: 50%; background: rgba(255, 255, 255, 0.1); border: 1px solid rgba(255, 255, 255, 0.25); touch-action: none; }
+      .knob { position: absolute; left: 50%; top: 50%; width: 42px; height: 42px; margin: -21px 0 0 -21px; border-radius: 50%; background: rgba(255, 255, 255, 0.55); }
+      .alt { position: absolute; right: 14px; bottom: 14px; display: flex; flex-direction: column; gap: 8px; }
+      .alt button { width: 52px; height: 46px; border-radius: 10px; border: 1px solid rgba(255, 255, 255, 0.3); background: rgba(255, 255, 255, 0.14); color: #fff; font-size: 18px; touch-action: none; }
+      @media (max-width: 640px) {
+        .joy { width: 72px; height: 72px; left: 8px; bottom: 8px; background: rgba(255, 255, 255, 0.07); }
+        .knob { width: 28px; height: 28px; margin: -14px 0 0 -14px; background: rgba(255, 255, 255, 0.45); }
+        .alt { right: 8px; bottom: 8px; gap: 6px; }
+        .alt button { width: 40px; height: 32px; font-size: 14px; background: rgba(255, 255, 255, 0.1); }
+        .hud { font-size: 9px; padding: 3px 5px; }
+        .pilot { font-size: 9px; padding: 3px 6px; }
+        .group button { padding: 8px 10px; }
+      }
+      .bar { display: flex; flex-wrap: wrap; gap: 8px; margin: 10px 0 4px; }
+      .group { display: flex; border: 1px solid var(--line); border-radius: 8px; overflow: hidden; background: var(--panel); }
+      .group button { border: 0; background: transparent; color: var(--ink); padding: 8px 12px; font: inherit; cursor: pointer; }
+      .group button + button { border-left: 1px solid var(--line); }
+      .group button[aria-pressed="true"] { background: var(--acc); color: #1a1406; font-weight: 600; }
+      .help { color: var(--mute); font-size: 12px; margin: 4px 0 0; }
+      section { margin-top: 26px; }
+      h2 { font-size: 16px; margin: 0 0 4px; }
+      p.lede { color: var(--mute); margin: 0 0 12px; max-width: 70ch; }
+      .cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 12px; }
+      .card { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 10px; }
+      .card h3 { margin: 0 0 6px; font-size: 13px; }
+      .card canvas.stack { width: 100%; height: auto; display: block; border-radius: 6px; image-rendering: pixelated; touch-action: pan-y; }
+      .card .meta { font: 11px ui-monospace, monospace; color: var(--mute); margin-top: 6px; }
+      .strip { overflow-x: auto; margin-top: 8px; padding-bottom: 4px; }
+      .strip canvas { image-rendering: pixelated; display: block; }
+      table { width: 100%; border-collapse: collapse; font-size: 13px; }
+      td { padding: 6px 8px; border-top: 1px solid var(--line); vertical-align: top; }
+      td:first-child { color: var(--mute); width: 34%; }
+      td code, p code { font: 12px ui-monospace, monospace; color: #cfd6e6; }
+      .live { font: 12px ui-monospace, monospace; }
+      .two { display: grid; grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); gap: 14px; }
+    </style>
+  </head>
+  <body>
+    <main>
+      <header>
+        <h1>Rotor wash <span>·</span> ply2d 0.2</h1>
+        <div class="tag">Sprite-stacked voxels on a plain 2D canvas — zero WebGL</div>
+      </header>
+
+      <div class="stage" id="stage">
+        <canvas id="view" aria-label="Voxel helicopter flying over a field; rotor wash bends the grass and blows snow"></canvas>
+        <div class="hud" id="hud"></div>
+        <div class="pilot" id="pilot">AUTOPILOT</div>
+        <div class="joy" id="joy"><div class="knob" id="knob"></div></div>
+        <div class="alt"><button id="up" aria-label="Climb">▲</button><button id="down" aria-label="Descend">▼</button></div>
+      </div>
+
+      <div class="bar">
+        <div class="group" data-group="mode"><button data-v="grass">Grass</button><button data-v="snow">Snow</button><button data-v="sand">Sand</button></div>
+        <div class="group" data-group="time"><button data-v="day">Day</button><button data-v="dusk">Dusk</button><button data-v="night">Night</button></div>
+        <div class="group"><button id="auto">Autopilot</button><button id="explode">Exploded</button><button id="glow">Glow</button><button id="reset">Reset</button></div>
+      </div>
+      <p class="help">Fly with WASD / arrows, climb Space or E, descend Shift or Q — or use the stick and ▲▼ on touch. Any input takes over from the autopilot.</p>
+
+      <section>
+        <h2>Exploded view</h2>
+        <p class="lede">Every model is a stack of flat pixel-art slices. Here they're pulled apart (<code>spread</code> 2–3) so you can see the layers; drag to turn them. The strips below are the actual slices, bottom (<code>z0</code>) to top. The main rotor is a stack of just two slices (61×61×2).</p>
+        <div class="cards">
+          <div class="card"><h3>Helicopter body</h3><canvas class="stack" id="exHeli"></canvas><div class="meta" id="mHeli"></div><div class="strip"><canvas id="stripHeli"></canvas></div></div>
+          <div class="card"><h3>Broadleaf tree</h3><canvas class="stack" id="exTree"></canvas><div class="meta" id="mTree"></div><div class="strip"><canvas id="stripTree"></canvas></div></div>
+          <div class="card"><h3>Snowy pine</h3><canvas class="stack" id="exPine"></canvas><div class="meta" id="mPine"></div><div class="strip"><canvas id="stripPine"></canvas></div></div>
+        </div>
+      </section>
+
+      <section>
+        <h2>Under the hood</h2>
+        <div class="two">
+          <div class="card"><h3>Live</h3><table class="live" id="live"></table></div>
+          <div class="card"><h3>How the scene is built</h3>
+            <table>
+              <tr><td>Renderer</td><td>ply2d stage at 288×180 art pixels, CPU rasterised and scaled up with <code>image-rendering: pixelated</code>. One 2D canvas, no WebGL, no shaders.</td></tr>
+              <tr><td>Helicopter</td><td>17×48×18 voxel body drawn as a scene entity with pitch, roll and yaw from the flight model. Six frames (3 tail-rotor angles × strobe on/off) played by a <code>ply2d/anim</code> flipbook.</td></tr>
+              <tr><td>Main rotor</td><td>A separate 61×61×2 entity parked on the mast and spun at about 27 rad/s; its voxel shadow sweeps the ground.</td></tr>
+              <tr><td>Grass</td><td>Procedural blades on a 2.5-unit jittered grid, drawn into the stage before the entities with depth, so trees and rocks sort against them. Each blade bends by ambient wind plus a wash field: Gaussian falloff around the spot under the rotor, travelling ripples and flutter. Flattened blades pick up a pale sheen.</td></tr>
+              <tr><td>Snow</td><td>A disturbance map (4-unit cells) the wash scours to reveal frozen ground, refilling slowly. Snow voxels are removed from trees with <code>editVolume</code> and thrown as <code>createDebris</code> particles.</td></tr>
+              <tr><td>Spray &amp; dust</td><td>Up to 4,000 depth-tested particles with drag, gravity and ring-vortex recirculation, plus soft haze blended into the stage with a 4×4 ordered dither so it stays crisp pixel art.</td></tr>
+              <tr><td>Light</td><td>Shading presets per time of day (<code>warm</code>, <code>dusk</code>, a custom night model), baked ambient occlusion, voxel-accurate projected shadow, a searchlight pool at night, and bloom around emissive nav lights (<code>ply2d/post</code>).</td></tr>
+            </table>
+          </div>
+        </div>
+      </section>
+    </main>
+    <script type="module" src="./main.js"></script>
+    <script type="module" src="./ui.js"></script>
+  </body>
+</html>

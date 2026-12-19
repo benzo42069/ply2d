@@ -5,7 +5,7 @@ import type { Volume } from "./types.js";
 export type { WorkerRenderOptions } from "./worker-protocol.js";
 
 /** Options for `createWorkerSpriteStack`: the controller options plus worker-safe render options. */
-export interface WorkerSpriteStackOptions extends Omit<SpriteStackOptions, "shading" | "postProcess" | "onFrame"> {
+export interface WorkerSpriteStackOptions extends Omit<SpriteStackOptions, "shading" | "postProcess" | "onFrame" | "detail" | "upscale"> {
   /** Shading preset name (custom models can't cross threads). */
   shading?: WorkerRenderOptions["shading"];
   /** Glow around emissive voxels, rendered in the worker. */
@@ -41,7 +41,7 @@ function renderOpts(o: Partial<WorkerSpriteStackOptions>): WorkerRenderOptions {
  * main thread free. Input, spin, explode and flipbook frames are still handled on the main thread by a
  * headless controller, which sends a small state message per frame; volumes are sent once each (and
  * again after edits). Falls back to `createSpriteStack` when workers or OffscreenCanvas aren't available.
- * Not available in the worker: `postProcess` callbacks, custom shading models, `stage`, `toDataURL`.
+ * Not available in the worker: `postProcess` callbacks, custom shading models, `detail`, `upscale`, `stage`, `toDataURL`.
  * The canvas is transferred for good: after `destroy()` it can't be reused with `createSpriteStack`.
  *
  * @example

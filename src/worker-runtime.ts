@@ -41,7 +41,7 @@ export function createWorkerRuntime(post: (m: FromWorker) => void): WorkerRuntim
     if (canvas.width !== aw * scale) canvas.width = aw * scale;
     if (canvas.height !== ah * scale) canvas.height = ah * scale;
     const shading = opts.shading ? SHADING_PRESETS[opts.shading] : undefined;
-    renderStackFrame(stage, volumes.get(id) ?? null, state, { ...opts, shading });
+    renderStackFrame(stage, volumes.get(id) ?? null, state, { ...opts, shading, detail: 1 });
     if (opts.glow) applyBloom(stage, typeof opts.glow === "object" ? opts.glow : {});
     if (artCtx && img && art) {
       artCtx.putImageData(img, 0, 0);

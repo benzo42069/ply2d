@@ -16,6 +16,7 @@ import {
   resolveOutline,
   resolveShadow,
   type InteractionOptions,
+  type SpriteStackOptions,
   type OutlineConfig,
   type OutlineProp,
   type ShadowConfig,
@@ -51,6 +52,7 @@ import type {
   RigPartMeta,
   RigPartState,
   FrameSource,
+  RenderView,
   ShadingModel,
   ShadowInstance,
   Stage,
@@ -367,8 +369,12 @@ export interface SpriteStackProps
    * `toDataURL`), import `applyBloom` yourself and pass it via `postProcess`.
    */
   glow?: boolean | BloomOptions;
-  /** Custom stage post-processing, run after `glow`. */
-  postProcess?: (stage: Stage) => void;
+  /** Custom stage post-processing, run after `glow`. `view` is the frame's projection (for `ply2d/lights`). */
+  postProcess?: (stage: Stage, view: RenderView) => void;
+  /** Render at 1–4x art resolution with matching slice density (controller `detail`). */
+  detail?: number;
+  /** Upscale each frame before it is shown, e.g. `createUpscaler({ factor: 2 })` from `ply2d/upscale`. */
+  upscale?: SpriteStackOptions["upscale"];
   /** Called when `yaw`, `pitch`, or `roll` changes during interaction or auto-spin. */
   onPoseChange?: (pose: SpriteStackPose) => void;
   /** Called after an async `src` resolves into a `Volume`. */
@@ -417,6 +423,8 @@ export const SpriteStack = /* @__PURE__ */ forwardRef<SpriteStackHandle, SpriteS
       ao,
       glow,
       postProcess,
+      detail,
+      upscale,
       onPoseChange,
       onLoad,
       onError,
@@ -482,9 +490,9 @@ export const SpriteStack = /* @__PURE__ */ forwardRef<SpriteStackHandle, SpriteS
     const post = useMemo(() => {
       const bloom = glow && postLib ? (typeof glow === "object" ? glow : {}) : null;
       if (!bloom && !postProcess) return undefined;
-      return (st: Stage) => {
+      return (st: Stage, view: RenderView) => {
         if (bloom) postLib!.applyBloom(st, bloom);
-        postRef.current?.(st);
+        postRef.current?.(st, view);
       };
       // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [glowKey, !!postProcess, postLib]);
@@ -520,6 +528,8 @@ export const SpriteStack = /* @__PURE__ */ forwardRef<SpriteStackHandle, SpriteS
         shading: shadingModel,
         ao: aoFlag,
         postProcess: post,
+        detail,
+        upscale,
         onPoseChange: (p) => onPoseRef.current?.(p),
       });
       ctrlRef.current = ctrl;
@@ -556,11 +566,13 @@ export const SpriteStack = /* @__PURE__ */ forwardRef<SpriteStackHandle, SpriteS
         shading: shadingModel,
         ao: aoFlag,
         postProcess: post,
+        detail,
+        upscale,
       });
     }, [
       volume, frames, yaw, pitch, roll, autoSpin, interactive, size, scale, squash,
       spacing, spread, outline, shadow, background, lightDir, planeHysteresis,
-      paused, pauseOffscreen, reducedMotion, shadingModel, aoFlag, aoKey, aoVersion, post,
+      paused, pauseOffscreen, reducedMotion, shadingModel, aoFlag, aoKey, aoVersion, post, detail, upscale,
     ]);
 
     useImperativeHandle(forwardedRef, () => ({

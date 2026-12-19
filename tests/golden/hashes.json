@@ -31,6 +31,7 @@
   "crate_decal": "9fad9094840eb7ba40fb11e18bd0fcc4",
   "ctrl_bg": "3828e9f03323f028192ac0b51aa85fe1",
   "ctrl_default": "71d5e6a83cf963f66d0df82876ec5021",
+  "ctrl_detail_2": "b031827a3d077f94fb4d681d3465bc68",
   "ctrl_opts": "de0963b4bab519456c0617292386616a",
   "ctrl_spread": "ef7b5ede743ca4d7fb508a1af69c93f6",
   "glow_car_threshold": "2378eb5305bf411baeb9e0addf08332c",
@@ -38,8 +39,14 @@
   "glow_tower": "b8da753e593b725611b625b809c2837f",
   "glow_tower_dither_tint": "89a27d2a16af0157e11a99eda396d617",
   "glow_tower_rings": "c2b4077b8bc8a492fb6516c8c9dcbe79",
+  "grade_gameboy": "9bd168a5c7154c562b7a27f2a9086bce",
+  "grade_moonlight": "a959dbc1cfd660f29caa598fda8acb1d",
+  "grade_sunset": "fdb1f17b297848d7f4c408e892bd77e3",
   "hull_shadow_auto": "37011565e49fec73c91a2c4eb578dab6",
   "hull_shadow_stride1": "fef0e305353bff1ace634b51533e388c",
+  "lights_fog_rim_spill_bands": "baad409982fb2b2167ddc24bdc95fc51",
+  "lights_point": "799a3d4097e5cc81d556a873041406c2",
+  "lights_spot_shadow_beam": "f14862578d2df673329ad168deed3b2f",
   "matte_roll": "bba348972b80bca76dc6e8961c94a03c",
   "matte_yaw_0.3": "79e2ca0bf66ee547c16a90ee9dc1e779",
   "matte_yaw_1.9": "b6ec62903e6a2e52139fc1366d741ec3",
@@ -68,5 +75,8 @@
   "tower": "b6ed7a40e071c851e48db4bab3b63839",
   "tower_light": "ac7c17c60a7bdfa15bfef85259c81464",
   "tower_sway": "ac8d56c9be0263133d35d9e6e2a14cec",
-  "tower_swayY": "83755bba3c0fea159132b831afe6188c"
+  "tower_swayY": "83755bba3c0fea159132b831afe6188c",
+  "upscale_x2": "848aba9892b8e5955ebcf0703ea8abc1",
+  "upscale_x3": "ef8cfdc077e469460cf0ae2f6e576817",
+  "upscale_x4": "7dfe9028de52da3ff6abf9c372df4869"
 }

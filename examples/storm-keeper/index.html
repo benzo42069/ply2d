@@ -1,0 +1,132 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Storm Keeper · ply2d 0.3</title>
+    <meta name="claude:search" content="An interactive pixel-art lighthouse island at night in a storm, rendered with the ply2d sprite-stacking engine on a plain 2D canvas. Rotating volumetric lighthouse beams, lanterns with shadows, glowing windows, sea fog, rain and lightning, with a before/after slider, weather presets, effect toggles, Scale2x/3x upscaling and a model viewer comparing detail settings. Includes a live technical breakdown of the lighting pipeline." />
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link href="https://fonts.googleapis.com/css2?family=Barlow+Semi+Condensed:wght@600;700&family=Barlow:wght@400;500;600&display=swap" rel="stylesheet" />
+    <style>
+      :root { color-scheme: dark; --sea: #0b1826; --deep: #071019; --panel: #10202f; --line: #1d3247; --ink: #e9eef4; --mute: #93a4b8; --red: #e0443e; --lamp: #ffe9b8; }
+      * { box-sizing: border-box; min-width: 0; }
+      body { margin: 0; background: var(--deep); color: var(--ink); font: 16px/1.55 Barlow, system-ui, sans-serif; overflow-x: clip; }
+      h1, h2, h3 { font-family: "Barlow Semi Condensed", Barlow, sans-serif; line-height: 1.05; margin: 0; }
+      code { font: 13px ui-monospace, SFMono-Regular, Menlo, monospace; color: #cfe0f0; overflow-wrap: anywhere; }
+      @media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation: none !important; transition: none !important; } }
+    </style>
+  </head>
+  <body>
+    <style>
+      header { max-width: 1240px; margin: 0 auto; padding: 18px 16px 10px; display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 8px 16px; }
+      header h1 { font-size: clamp(30px, 5vw, 46px); }
+      header h1 span { color: var(--red); }
+      header p { margin: 0; color: var(--mute); font-size: 15px; }
+      .hero { background: var(--sea); border-block: 1px solid var(--line); }
+      .stage { position: relative; max-width: 1240px; margin: 0 auto; touch-action: none; user-select: none; -webkit-user-select: none; cursor: grab; }
+      #view { display: block; width: 100%; height: auto; aspect-ratio: 320 / 200; image-rendering: pixelated; background: #000; }
+      .hud { position: absolute; left: 10px; top: 10px; font: 12px/1.35 ui-monospace, Menlo, monospace; color: #fff; background: rgba(4, 10, 18, 0.6); padding: 5px 8px; border-radius: 6px; pointer-events: none; white-space: pre; }
+      .tag { position: absolute; bottom: 10px; padding: 3px 8px; border-radius: 5px; font-size: 12px; font-weight: 600; background: rgba(4, 10, 18, 0.7); color: #fff; pointer-events: none; display: none; }
+      .tag.l { left: 10px; } .tag.r { right: 10px; }
+      .compare .tag { display: block; }
+      .hint { position: absolute; right: 10px; top: 10px; font-size: 12px; color: #dfe8f2; background: rgba(4, 10, 18, 0.6); padding: 4px 8px; border-radius: 6px; pointer-events: none; }
+      @media (max-width: 600px) { .hud { font-size: 10px; } .hint { display: none; } }
+    </style>
+    <header>
+      <h1>Storm Keeper <span>·</span> ply2d 0.3</h1>
+      <p>A lighthouse in a storm, lit on the CPU. No WebGL, no shaders.</p>
+    </header>
+    <div class="hero">
+      <div class="stage" id="stage">
+        <canvas id="view" aria-label="Pixel-art lighthouse island at night: rotating light beams sweep through fog and rain while a boat circles"></canvas>
+        <div class="hud" id="hud"></div>
+        <div class="hint">Drag to look around · tap for lightning</div>
+        <div class="tag l">Raw render</div><div class="tag r">Full pipeline</div>
+      </div>
+    </div>
+
+    <style>
+      .controls { max-width: 1240px; margin: 0 auto; padding: 14px 16px 4px; display: flex; flex-wrap: wrap; gap: 10px 14px; align-items: center; }
+      .group { display: flex; flex-wrap: wrap; border: 1px solid var(--line); border-radius: 9px; overflow: hidden; background: var(--panel); }
+      .group button { border: 0; background: transparent; color: var(--ink); min-height: 44px; padding: 0 14px; font: 500 15px Barlow, sans-serif; cursor: pointer; }
+      .group button + button { border-left: 1px solid var(--line); }
+      .group button[aria-pressed="true"] { background: var(--red); color: #fff; }
+      .group button:focus-visible, .strike:focus-visible { outline: 2px solid var(--lamp); outline-offset: -2px; }
+      .label { color: var(--mute); font-size: 13px; margin-right: -6px; }
+      .strike { min-height: 44px; padding: 0 16px; border-radius: 9px; border: 1px solid var(--lamp); background: transparent; color: var(--lamp); font: 600 15px Barlow, sans-serif; cursor: pointer; }
+    </style>
+    <div class="controls">
+      <span class="label">Weather</span>
+      <div class="group" data-group="weather"><button data-v="storm">Storm</button><button data-v="clear">Clear night</button><button data-v="dusk">Dusk</button></div>
+      <span class="label">Upscale</span>
+      <div class="group" data-group="upscale"><button data-v="1">Off</button><button data-v="2">Scale2x</button><button data-v="3">Scale3x</button></div>
+      <div class="group" data-toggles>
+        <button data-t="compare">Before / after</button><button data-t="lights">Lights</button><button data-t="shadows">Shadows</button><button data-t="beams">Beams</button><button data-t="fog">Fog</button><button data-t="bloom">Bloom</button><button data-t="grade">Grade</button>
+      </div>
+      <button class="strike" id="strike">Lightning</button>
+    </div>
+
+    <style>
+      main { max-width: 1240px; margin: 0 auto; padding: 8px 16px 48px; }
+      section { margin-top: 34px; }
+      section h2 { font-size: clamp(26px, 3.4vw, 34px); margin-bottom: 8px; }
+      section > p { color: var(--mute); max-width: 68ch; margin: 0 0 16px; }
+      .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 300px), 1fr)); gap: 14px; }
+      .card { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 14px; }
+      .card h3 { font-size: 20px; margin-bottom: 4px; }
+      .card p { margin: 0; color: var(--mute); font-size: 15px; }
+      .mv { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; max-width: 560px; }
+      .mv figure { margin: 0; background: #0e1322; border-radius: 10px; padding: 8px; }
+      .mv canvas { width: 100%; height: auto; display: block; image-rendering: pixelated; touch-action: pan-y; }
+      .mv figcaption { font-size: 14px; color: var(--mute); margin-top: 6px; }
+      .mv figcaption b { color: var(--ink); font-weight: 600; }
+      table { width: 100%; border-collapse: collapse; font-size: 15px; }
+      td { padding: 8px 6px; border-top: 1px solid var(--line); vertical-align: top; }
+      td:first-child { color: var(--mute); width: 32%; }
+      .live td { font-variant-numeric: tabular-nums; }
+      .bar { height: 8px; border-radius: 4px; background: var(--red); margin-top: 5px; }
+    </style>
+    <main>
+      <section>
+        <h2>What each layer adds</h2>
+        <p>Turn on <b>Before / after</b> and drag the line across the scene. The left side is the plain sprite-stack render; the right adds the new 0.3 pipeline on top of the same pixels.</p>
+        <div class="grid">
+          <div class="card"><h3>Point and spot lights</h3><p>Lanterns, cottage lamp and the lighthouse beams light every voxel by its real surface direction, read from a per-pixel surface buffer the rasterizer now fills.</p></div>
+          <div class="card"><h3>Screen-space shadows</h3><p>Each lit pixel marches towards its lantern through the depth buffer, so posts, trees and the boat throw moving shadows.</p></div>
+          <div class="card"><h3>Volumetric beams</h3><p>Light is integrated along every pixel's view ray through the fog, then dithered, so the twin beams read as solid shafts of light.</p></div>
+          <div class="card"><h3>Fog, rim and spill</h3><p>Sea fog thins with height, models get a cool rim light, and the cottage windows spill warm light onto the ground around them.</p></div>
+          <div class="card"><h3>Grading and bloom</h3><p>A moonlight grade (dusk swaps in a sunset grade) and bloom around every emissive pixel: lamp, windows, lanterns and lightning.</p></div>
+          <div class="card"><h3>Scale2x / Scale3x</h3><p>The final frame is upscaled with the AdvMAME family, which rounds stair-stepped edges without blur or invented colours.</p></div>
+        </div>
+      </section>
+
+      <section>
+        <h2>Sharper models</h2>
+        <p>The same lighthouse, same size on screen, lit by an orbiting lantern. Drag either one to turn it.</p>
+        <div class="card mv">
+          <figure><canvas id="mvPlain"></canvas><figcaption><b>Before</b> · detail 1, nearest-neighbour</figcaption></figure>
+          <figure><canvas id="mvSharp"></canvas><figcaption><b>After</b> · <code>detail: 2</code> + Scale2x</figcaption></figure>
+        </div>
+      </section>
+
+      <section>
+        <h2>Under the hood</h2>
+        <div class="grid">
+          <div class="card"><h3>This frame</h3><table class="live" id="live"></table></div>
+          <div class="card"><h3>The scene</h3>
+            <table>
+              <tr><td>Canvas</td><td>320×200 art pixels, rendered on the CPU into a ply2d stage, then upscaled to 960×600 with Scale3x.</td></tr>
+              <tr><td>Island</td><td>One 132×100×24 voxel model built from a noise heightmap (grass, soil, cliff and wet-rock layers), with baked ambient occlusion.</td></tr>
+              <tr><td>Props</td><td>Lighthouse (15×15×52), cottage, dock, lantern post, nine pines that sway in the wind, six sea rocks and a fishing boat that rocks on the swell.</td></tr>
+              <tr><td>Sea</td><td>Drawn per pixel from three moving wave trains. Each pixel registers its colour and wave normal with <code>writeSurface</code>, so beams and lanterns glint across it. Foam follows a distance field around the coast.</td></tr>
+              <tr><td>Lights</td><td>Two rotating spot beams (6° cones, volumetric, clipped to their cones per pixel), the lamp glow, dock lantern (flickers), cottage lamp and the boat's swinging masthead lantern, all with screen-space shadows; plus a lightning flash.</td></tr>
+              <tr><td>Weather</td><td>900 rain streaks that catch the beams, splashes, chimney smoke, spray on the rocks, and lightning bolts drawn as emissive pixels so bloom picks them up.</td></tr>
+            </table>
+          </div>
+        </div>
+      </section>
+    </main>
+    <script type="module" src="./main.js"></script>
+    <script type="module" src="./ui.js"></script>
+  </body>
+</html>

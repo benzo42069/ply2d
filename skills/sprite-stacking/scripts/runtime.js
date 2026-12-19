@@ -623,6 +623,7 @@ function makeLight(keyDir = [-0.52, -0.4, 0.75], squash = 0.68, { ambient = 1, e
 }
 function rasterSlicePlane(stage, vol, M, bx, by, bz, partId, originX, originY, squash, lift, light, shadeFn, uCol, vCol, sCol, sLen, sStep, strideU, strideV, strideS, boundsArr, nonEmptyArr, isSpread, spreadZ0, sliceSpread, hasSway, swayX, swayY, swayPow, aoArr) {
   const { aw, ah, buf32, zBuf, idBuf, emiBuf } = stage;
+  const gb = stage.gbuf ?? null;
   const { voxId, vPal, vNorm, vMeta, palRgb, hasSpec, hasEmi } = vol;
   const { sinE, cosE } = light;
   const A11 = M[uCol], A12 = M[vCol];
@@ -763,6 +764,7 @@ function rasterSlicePlane(stage, vol, M, bx, by, bz, partId, originX, originY, s
       if (xA > xB) continue;
       const row = py * aw;
       const idxEnd = row + xB;
+      const gU = uFp, gV = vFp, gD = depth;
       if (fastFlatMatte && aoArr === null) {
         for (let idx = row + xA; idx <= idxEnd; idx++, uFp += duDxFp, vFp += dvDxFp, depth += ddDx) {
           if (!(depth > zBuf[idx])) continue;
@@ -871,6 +873,7 @@ function rasterSlicePlane(stage, vol, M, bx, by, bz, partId, originX, originY, s
           emiBuf[idx] = ev;
         }
       }
+      if (gb !== null) gb.span(vol, M, row + xA, idxEnd, gU, gV, gD, duDxFp, dvDxFp, ddDx, sBase, strideU, strideV, fullId);
     }
   }
   if (dMaxX >= dMinX && stage.markDirty) stage.markDirty(dMinX - 1, dMinY - 1, dMaxX + 1, dMaxY + 1);
@@ -887,7 +890,8 @@ function drawVolumeInverse(stage, vol, inst, ctx) {
     spreadZ0 = 0,
     swayX = 0,
     swayY = 0,
-    swayPow = 1.85
+    swayPow = 1.85,
+    sliceStep: k = 1
   } = inst;
   const { originX, originY, squash = 0.68, lift = 1, light, shadeFn = defaultShadeVoxel, planeHysteresis = 0, ao = true } = ctx;
   const aoArr = ao && vol.vAO ? vol.vAO : null;
@@ -918,7 +922,7 @@ function drawVolumeInverse(stage, vol, inst, ctx) {
       1,
       2,
       h,
-      zStep,
+      zStep * k,
       1,
       w,
       strideZ,
@@ -953,7 +957,7 @@ function drawVolumeInverse(stage, vol, inst, ctx) {
       2,
       1,
       l,
-      yStep,
+      yStep * k,
       1,
       strideZ,
       w,
@@ -988,7 +992,7 @@ function drawVolumeInverse(stage, vol, inst, ctx) {
       2,
       0,
       w,
-      xStep,
+      xStep * k,
       w,
       strideZ,
       1,
@@ -1025,9 +1029,11 @@ function drawProjectedShadow(stage, instances, {
   farCol = packRgba(228, 232, 238),
   dither = false,
   stride: strideOverride,
-  baked
+  baked,
+  scale: ks = 1
 }) {
   const { aw, ah, buf32, shBuf } = stage;
+  const blk = Math.max(1, Math.round(ks));
   shBuf.fill(0);
   let sMinX = aw, sMinY = ah, sMaxX = -1, sMaxY = -1;
   let nTouched = 0;
@@ -1073,7 +1079,24 @@ function drawProjectedShadow(stage, instances, {
       wz = Math.max(0, wz);
       const sxp = Math.round(originX + wx + wz * shiftX);
       const syp = Math.round(originY + (wy + wz * shiftY) * squash);
-      if (sxp >= 0 && sxp < aw && syp >= 0 && syp < ah) {
+      if (blk > 1) {
+        const val = wz < 9 * blk ? 2 : 1;
+        const c0 = blk - 1 >> 1;
+        for (let dy = 0; dy < blk; dy++) for (let dx = 0; dx < blk; dx++) {
+          const px = sxp + dx - c0, py = syp + dy - c0;
+          if (px < 0 || px >= aw || py < 0 || py >= ah) continue;
+          const idx = py * aw + px;
+          const cur = shBuf[idx];
+          if (val > cur) {
+            if (cur === 0) nTouched = pushTouched(idx, nTouched);
+            shBuf[idx] = val;
+          }
+          if (px < sMinX) sMinX = px;
+          if (px > sMaxX) sMaxX = px;
+          if (py < sMinY) sMinY = py;
+          if (py > sMaxY) sMaxY = py;
+        }
+      } else if (sxp >= 0 && sxp < aw && syp >= 0 && syp < ah) {
         const val = wz < 9 ? 2 : 1;
         const idx = syp * aw + sxp;
         const cur = shBuf[idx];
@@ -1089,6 +1112,7 @@ function drawProjectedShadow(stage, instances, {
     }
   }
   if (sMaxX < sMinX) return;
+  const drawn = stage.gbuf ? stage.gbuf.drawn : null;
   for (let t = 0; t < nTouched; t++) {
     const idx = shTouched[t];
     const v = shBuf[idx];
@@ -1097,6 +1121,7 @@ function drawProjectedShadow(stage, instances, {
       if (BAYER4[(py & 3) << 2 | px & 3] >= (v === 2 ? 12 : 8)) continue;
     }
     buf32[idx] = v === 2 ? nearCol : farCol;
+    if (drawn !== null) drawn[idx] = buf32[idx];
   }
   if (stage.markDirty) stage.markDirty(sMinX, sMinY, sMaxX, sMaxY);
 }

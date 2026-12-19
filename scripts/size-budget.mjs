@@ -29,6 +29,8 @@ const OPTIONAL = {
   "edit": `export * from "./dist/edit.js";`,
   "worker": `export * from "./dist/worker.js";`,
   "worker-runtime": `export * from "./dist/worker-runtime.js";`,
+  "lights": `export * from "./dist/lights.js";`,
+  "upscale": `export * from "./dist/upscale.js";`,
 };
 
 // Measures what a browser loads up front: the entry chunk plus everything it imports statically.

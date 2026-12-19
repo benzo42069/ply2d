@@ -1,5 +1,45 @@
 # Changelog
 
+## 0.3.0
+
+Lighting and image-quality upgrade. Everything is opt-in: with no G-buffer, upscaler, grade or
+`detail` set, every render is byte-identical to 0.2.0 (all goldens unchanged) and the same-work
+benchmarks are unchanged (within noise of 0.2.0).
+
+### Added
+
+- **Lighting** (`ply2d/lights`): `enableGBuffer(stage)` records each drawn voxel's world normal,
+  unlit colour and pick id; `applyLighting(stage, view, opts)` adds coloured point and spot lights
+  (radius, intensity, cone, soft edge, cel `bands`), screen-space shadows, volumetric beams,
+  height fog, rim light and emissive spill. `writeSurface` registers custom ground pixels;
+  `unprojectPixel` maps a stage pixel back to world space; `disableGBuffer`.
+- **Colour grading** (`ply2d/post`): `applyGrade` (exposure, contrast, saturation, gain, split
+  toning, vignette, palette snapping with ordered dither) and `GRADE_PRESETS` (`sunset`,
+  `moonlight`, `bleach`, `nightVision`, `gameboy`, `noir`).
+- **Upscaling** (`ply2d/upscale`): `upscale` and `createUpscaler` (Scale2x, Scale3x, Scale4x,
+  nearest). Controller and React `upscale` option.
+- **Detail rendering**: controller and React `detail` (1–4) renders at k times the art resolution
+  with k times the slice density. `DrawInstance.sliceStep` for custom renderers.
+- `postProcess(stage, view)` hooks (controller, scene, React) now receive the frame's
+  `RenderView` (projection, with `scale` for detail rendering) as a second argument;
+  `renderStackFrame` returns it. Type-level note: code that *calls* a scene's `postProcess` itself
+  must now pass the view.
+- `ShadowOptions.scale` (projected shadows at detail k); `GBuffer.rebind` (scene resize and
+  controller stage rebuilds keep the G-buffer).
+
+### Notes
+
+- Lights act on voxels drawn live with the G-buffer enabled and on pixels registered with
+  `writeSurface`, as long as the pixel still shows the colour it was recorded with (outlines,
+  decals, particles and fx painted over it stay unlit). Cached sprites are not lit.
+- Volumetric beams are clipped analytically to each light's sphere and cone and integrated per 2×2
+  block by default (`volumetricScale`); `volumetricHeight` is an optional cap.
+- `detail` and `upscale` are not available in the worker renderer. An upscaler whose `factor` is
+  not 2, 3 or 4 throws.
+- Size (initial load, gzip, same script as 0.2.0): `ply2d/lights` 5.0 KiB, `ply2d/upscale` 0.8 KiB;
+  `ply2d/post` 2.75 → 3.74 KiB; renderer 10.03 → 10.25; controller 8.93 → 9.55; scene 9.15 → 9.42;
+  React 24.96 → 25.62; worker 10.19 → 10.81 KiB.
+
 ## 0.2.0
 
 Everything new is opt-in: with default options every render is byte-for-byte identical to 0.1.1

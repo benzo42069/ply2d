@@ -318,3 +318,27 @@ describe("review follow-up (0.3)", () => {
     ok.destroy();
   });
 });
+
+describe("review follow-up 2 (0.3)", () => {
+  it("an unoccluded slab is never shadowed by screen-space shadows, at any detail", () => {
+    const slab = createVolume(40, 40, 1).fillBox(0, 0, 0, 39, 39, 0, [180, 180, 180]).build({ normals: true });
+    for (const k of [1, 2, 3]) {
+      for (const z of [4, 8, 12]) {
+        const st = createStage(110 * k, 90 * k);
+        enableGBuffer(st);
+        const s0 = { yaw: 0, pitch: 0, roll: 0, spread: 1, lightDir: [-0.52, -0.4, 0.75] as [number, number, number] };
+        renderStackFrame(st, slab, s0, { detail: k, shadow: false, outline: false });
+        const view = renderStackFrame(st, slab, s0, { detail: k, shadow: false, outline: false });
+        const L = { x: -15, y: 0, z, radius: 60, intensity: 1.5 };
+        const a = createStage(st.aw, st.ah); a.buf32.set(st.buf32);
+        const withS = st, noS = createStage(st.aw, st.ah);
+        enableGBuffer(noS); renderStackFrame(noS, slab, s0, { detail: k, shadow: false, outline: false });
+        renderStackFrame(noS, slab, s0, { detail: k, shadow: false, outline: false });
+        applyLighting(withS, view, { lights: [{ ...L, shadows: true }] });
+        applyLighting(noS, view, { lights: [L] });
+        expect(Array.from(withS.buf32)).toEqual(Array.from(noS.buf32));
+        void a;
+      }
+    }
+  });
+});

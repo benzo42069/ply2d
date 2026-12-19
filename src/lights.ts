@@ -224,15 +224,15 @@ export function applyLighting(stage: Stage, view: RenderView, opts: LightingOpti
         const o = i * 3;
         const ndl = (normal[o] * lx + normal[o + 1] * ly + normal[o + 2] * lz) / 127;
         if (ndl <= 0) continue;
-        let k = 1 - d2 / r2;
-        k *= k * ndl * inten;
+        let w = 1 - d2 / r2; // light weight (k stays the detail scale)
+        w *= w * ndl * inten;
         if (L.dir) {
           const cd = -(lx * sdx + ly * sdy + lz * sdz);
           if (cd <= cosO) continue;
-          if (cd < cosI) { const t = (cd - cosO) / (cosI - cosO); k *= t * t * (3 - 2 * t); }
+          if (cd < cosI) { const t = (cd - cosO) / (cosI - cosO); w *= t * t * (3 - 2 * t); }
         }
         if (L.shadows && shadowed(stage, view, k, wx + normal[o] / 127 * k, wy + normal[o + 1] / 127 * k, wz + normal[o + 2] / 127 * k, L.x, L.y, L.z)) continue;
-        acc[o] += cr * k; acc[o + 1] += cg * k; acc[o + 2] += cb * k;
+        acc[o] += cr * w; acc[o + 1] += cg * w; acc[o + 2] += cb * w;
       }
     }
   }

@@ -511,8 +511,9 @@ export function drawProjectedShadow(
       if (blk > 1) {
         // Detail rendering: voxels sit `blk` pixels apart, so each stamps a blk x blk block.
         const val = wz < 9 * blk ? 2 : 1;
+        const c0 = (blk - 1) >> 1; // centre the block on the voxel
         for (let dy = 0; dy < blk; dy++) for (let dx = 0; dx < blk; dx++) {
-          const px = sxp + dx, py = syp + dy;
+          const px = sxp + dx - c0, py = syp + dy - c0;
           if (px < 0 || px >= aw || py < 0 || py >= ah) continue;
           const idx = py * aw + px;
           const cur = shBuf[idx];

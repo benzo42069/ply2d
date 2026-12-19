@@ -406,6 +406,8 @@ The original standalone skill stays intact under [`skills/sprite-stacking/`](htt
 - [Vanilla turntable](https://github.com/benzo42069/ply2d/blob/main/examples/vanilla/index.html) using procedural `createVolume`.
 - [React component](https://github.com/benzo42069/ply2d/blob/main/examples/react.tsx) with `maps`, `interactive`, and imperative `explode()`.
 - [Top-down 2.5D drift demo](https://github.com/benzo42069/ply2d/blob/main/examples/game-drift/index.html) with depth-sorted dust puffs and collision separation.
+- [Storm Keeper](https://github.com/benzo42069/ply2d/blob/main/examples/storm-keeper/index.html): the 0.3 showcase. A lighthouse island at night with rotating volumetric beams, lanterns with screen-space shadows, window spill, sea fog, rain, lightning, grading, a before/after slider and Scale2x/3x upscaling.
+- [Rotor wash](https://github.com/benzo42069/ply2d/blob/main/examples/helicopter/index.html): a flyable helicopter whose downwash flattens procedural grass, scours snow and kicks up sand, with an exploded view of the stacked slices.
 - [Model importer script](https://github.com/benzo42069/ply2d/blob/main/examples/import-models.ts) loading `.glb`, `.obj`, `.vox`, and `.aseprite` into volumes and PNG strips.
 - Browse or submit spinning sprites at [sprite-stacking.dev/gallery](https://sprite-stacking.dev/gallery).
 

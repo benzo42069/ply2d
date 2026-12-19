@@ -328,7 +328,7 @@ export interface GradeOptions {
 }
 
 /** Ready-made grades for `applyGrade`. */
-export const GRADE_PRESETS: Record<"sunset" | "moonlight" | "bleach" | "nightVision" | "gameboy" | "noir", GradeOptions> = {
+export const GRADE_PRESETS: Readonly<Record<"sunset" | "moonlight" | "bleach" | "nightVision" | "gameboy" | "noir", Readonly<GradeOptions>>> = {
   sunset: { exposure: 1.05, contrast: 1.08, saturation: 1.15, gain: [1.12, 0.98, 0.86], split: { shadow: [80, 40, 110], highlight: [255, 196, 120], amount: 0.18 }, vignette: 0.25 },
   moonlight: { exposure: 0.95, contrast: 1.1, saturation: 0.75, gain: [0.88, 0.96, 1.12], split: { shadow: [20, 30, 80], highlight: [190, 220, 255], amount: 0.2 }, vignette: 0.35 },
   bleach: { contrast: 1.25, saturation: 0.45, exposure: 1.05 },

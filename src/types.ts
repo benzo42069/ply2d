@@ -186,7 +186,11 @@ export interface GBuffer {
   normal: Int8Array;
   albedo: Uint32Array;
   id: Uint16Array;
+  /** The colour each recorded pixel was drawn with; anything drawn over it later is not lit. */
+  drawn: Uint32Array;
   span: GBufferSpan;
+  /** A G-buffer like this one for a new (e.g. resized) stage. */
+  rebind(stage: Stage): GBuffer;
 }
 
 /** Screen projection of a rendered frame, passed to `postProcess` hooks (world -> stage pixels). */
@@ -197,6 +201,8 @@ export interface RenderView {
   lift: number;
   sinE: number;
   cosE: number;
+  /** Stage pixels per world unit (controller `detail`; default 1). */
+  scale?: number;
 }
 
 export interface Light {
@@ -277,6 +283,8 @@ export interface ShadowOptions {
    * Merged with `instances` (overlaps keep the nearer shade) before the colour pass.
    */
   baked?: ReadonlyArray<{ x: number; y: number; points: Int16Array }>;
+  /** Pixels per voxel when drawing at detail k (each voxel stamps a k x k block; default 1). */
+  scale?: number;
 }
 
 export interface OutlineOptions {

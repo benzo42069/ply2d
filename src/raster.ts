@@ -459,9 +459,11 @@ export function drawProjectedShadow(
     dither = false,
     stride: strideOverride,
     baked,
+    scale: ks = 1,
   }: ShadowOptions,
 ): void {
   const { aw, ah, buf32, shBuf } = stage;
+  const blk = Math.max(1, Math.round(ks));
   shBuf.fill(0);
   let sMinX = aw, sMinY = ah, sMaxX = -1, sMaxY = -1;
   let nTouched = 0;
@@ -506,7 +508,24 @@ export function drawProjectedShadow(
       wz = Math.max(0, wz);
       const sxp = Math.round(originX + wx + wz * shiftX);
       const syp = Math.round(originY + (wy + wz * shiftY) * squash);
-      if (sxp >= 0 && sxp < aw && syp >= 0 && syp < ah) {
+      if (blk > 1) {
+        // Detail rendering: voxels sit `blk` pixels apart, so each stamps a blk x blk block.
+        const val = wz < 9 * blk ? 2 : 1;
+        for (let dy = 0; dy < blk; dy++) for (let dx = 0; dx < blk; dx++) {
+          const px = sxp + dx, py = syp + dy;
+          if (px < 0 || px >= aw || py < 0 || py >= ah) continue;
+          const idx = py * aw + px;
+          const cur = shBuf[idx];
+          if (val > cur) {
+            if (cur === 0) nTouched = pushTouched(idx, nTouched);
+            shBuf[idx] = val;
+          }
+          if (px < sMinX) sMinX = px;
+          if (px > sMaxX) sMaxX = px;
+          if (py < sMinY) sMinY = py;
+          if (py > sMaxY) sMaxY = py;
+        }
+      } else if (sxp >= 0 && sxp < aw && syp >= 0 && syp < ah) {
         const val = wz < 9 ? 2 : 1;
         const idx = syp * aw + sxp;
         const cur = shBuf[idx];
@@ -522,6 +541,7 @@ export function drawProjectedShadow(
     }
   }
   if (sMaxX < sMinX) return;
+  const drawn = stage.gbuf ? stage.gbuf.drawn : null; // shaded ground stays lightable (see ply2d/lights)
   for (let t = 0; t < nTouched; t++) {
     const idx = shTouched[t];
     const v = shBuf[idx];
@@ -530,6 +550,7 @@ export function drawProjectedShadow(
       if (BAYER4[((py & 3) << 2) | (px & 3)] >= (v === 2 ? 12 : 8)) continue;
     }
     buf32[idx] = v === 2 ? nearCol : farCol;
+    if (drawn !== null) drawn[idx] = buf32[idx];
   }
   if (stage.markDirty) stage.markDirty(sMinX, sMinY, sMaxX, sMaxY);
 }

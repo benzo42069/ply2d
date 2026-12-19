@@ -540,7 +540,9 @@ export function createScene(aw: number, ah: number, opts: SceneOptions = {}): Sc
     },
     resize(newAw, newAh) {
       if (newAw === stage.aw && newAh === stage.ah) return;
+      const old = stage;
       stage = createStage(newAw, newAh);
+      if (old.gbuf) old.gbuf.rebind(stage); // keep ply2d/lights working after a resize
       cachedCount = 0;
     },
   };

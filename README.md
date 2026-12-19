@@ -195,9 +195,10 @@ scene.postProcess = (stage, view) => {
 - **Volumetric beams**: `volumetric` integrates each light along every pixel's view ray, so spot lights draw visible, dithered beams through the air.
 - **Fog, rim light and emissive spill**: height fog that thins with altitude, a bright edge on the side of each model facing the rim light, and light from glowing voxels falling on nearby surfaces.
 - **Colour grading**: `applyGrade` with exposure, contrast, saturation, gain, split toning, vignette and palette snapping (with ordered dither); presets `sunset`, `moonlight`, `bleach`, `nightVision`, `gameboy`, `noir`.
-- **Custom ground**: your own ground pass can register its pixels with `writeSurface(gb, i, albedo, nx, ny, nz)` so lights fall on it too. Cached sprites, particles and decals are not lit.
+- **Custom ground**: your own ground pass can register its pixels with `writeSurface(gb, i, albedo, nx, ny, nz, drawnColor)` so lights fall on it too. A pixel is lit only while it still shows the colour it was recorded with, so outlines, decals, particles and anything else painted over it stay unlit. Cached sprites are not lit (draw props live if lamps should reach them); `ambient` still darkens them.
 - **Upscaling**: `upscale(buf32, w, h, factor)` and `createUpscaler({ factor })` from `ply2d/upscale` run Scale2x, Scale3x or Scale4x, which round stair-stepped edges without blur or new colours. Controller: `createSpriteStack(canvas, { scale: 8, upscale: createUpscaler({ factor: 2 }) })`.
-- **Detail**: `createSpriteStack(canvas, { scale: 8, detail: 2 })` renders the turntable at twice the art resolution with twice the slice density, so rotated edges get finer steps while voxels keep their size. React: `<SpriteStack detail={2} upscale={up} />`.
+- **Detail**: `createSpriteStack(canvas, { scale: 8, detail: 2 })` renders the turntable at twice the art resolution with twice the slice density, so rotated edges get finer steps while voxels keep their size. Lights keep working in world units (`RenderView.scale`); bloom radii stay in stage pixels. Use a `scale` that is a multiple of `detail × upscale factor`. React: `<SpriteStack detail={2} upscale={up} />`.
+- **Cost** (288×180, a slow 2-core VM): the README example lights a frame in about 4 ms; eight shadowed point lights about 3.5 ms. Volumetric beams are the expensive part: each beam is clipped to its own cone and integrated once per 2×2 block by default, so turn `volumetricScale` up or `volumetricSteps` down on phones.
 
 Everything here is opt-in. With no G-buffer enabled the rasterizer does exactly what it did in 0.2 (same pixels, same speed).
 
@@ -326,7 +327,7 @@ Every entrypoint is strict TypeScript (`.d.ts` included), pure ESM, and tree-sha
 | `ply2d/scene` | Camera, entity registry, pixel picking (incl. cached sprites), cached-entity shadows, 2D overlap separation, fixed-timestep loop | 7.0 KiB | 9.1 KiB |
 | `ply2d/shading` | `createShading`, six presets, `computeAO` | — | 1.7 KiB |
 | `ply2d/post` | `applyBloom` glow (sparse/dense, rings, dithering), `applyGrade` colour grading and presets | — | 3.7 KiB |
-| `ply2d/lights` | `enableGBuffer`, `applyLighting` (point/spot lights, screen-space shadows, volumetric beams, fog, rim, emissive spill), `writeSurface`, `unprojectPixel` | — | 3.7 KiB |
+| `ply2d/lights` | `enableGBuffer`, `applyLighting` (point/spot lights, screen-space shadows, volumetric beams, fog, rim, emissive spill), `writeSurface`, `unprojectPixel` | — | 5.0 KiB |
 | `ply2d/upscale` | `upscale`, `createUpscaler` (Scale2x/3x/4x, nearest) | — | 0.8 KiB |
 | `ply2d/anim` | `createFlipbook`, `createTimeline`, easings, `controllerTarget` | — | 3.0 KiB |
 | `ply2d/edit` | `editVolume` (carve/fill/paint with partial normal and AO updates) | — | 3.7 KiB |

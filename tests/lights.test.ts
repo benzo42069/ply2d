@@ -136,7 +136,7 @@ describe("applyLighting", () => {
     const st = createStage(40, 40);
     const gb = enableGBuffer(st);
     st.clear(packRgba(40, 40, 40));
-    for (let i = 0; i < 1600; i++) writeSurface(gb, i, packRgba(100, 100, 100));
+    for (let i = 0; i < 1600; i++) writeSurface(gb, i, packRgba(100, 100, 100), 0, 0, 127, packRgba(40, 40, 40));
     const v = { originX: 20, originY: 20, squash: 0.68, lift: 1, sinE: 0.68, cosE: Math.sqrt(1 - 0.68 * 0.68) };
     applyLighting(st, v, { lights: [{ x: 0, y: 0, z: 10, radius: 25, intensity: 1 }], bands: 3 });
     const levels = new Set(Array.from(st.buf32, (c) => c & 255));
@@ -229,5 +229,92 @@ describe("controller detail", () => {
     }
     expect(b).toBeGreaterThan(a * 0.85);
     expect(both).toBeGreaterThan(a * 0.85);
+  });
+});
+
+describe("review follow-up (0.3)", () => {
+  const state = { yaw: 0.7, pitch: 0, roll: 0, spread: 1, lightDir: [-0.52, -0.4, 0.75] as [number, number, number] };
+
+  it("detail > 1 keeps the ground shadow solid (area scales with k^2)", () => {
+    const vol = makeCar();
+    const shadowArea = (k: number) => {
+      const st = createStage(72 * k, 72 * k);
+      renderStackFrame(st, vol, state, { detail: k, background: "#f4f2ec", outline: false });
+      let n = 0;
+      for (let i = 0; i < st.shBuf.length; i++) if (st.shBuf[i] && !st.idBuf[i]) n++;
+      return n / (k * k);
+    };
+    const a1 = shadowArea(1);
+    for (const k of [2, 3]) expect(shadowArea(k)).toBeGreaterThan(a1 * 0.8);
+  });
+
+  it("lights use world units at detail > 1 (RenderView.scale)", () => {
+    const vol = makeCrate();
+    const litArea = (k: number) => {
+      const st = createStage(72 * k, 72 * k);
+      enableGBuffer(st);
+      renderStackFrame(st, vol, state, { detail: k, shadow: false, outline: false }); // records the G-buffer
+      const before = Array.from(st.buf32);
+      const view = renderStackFrame(st, vol, state, { detail: k, shadow: false, outline: false });
+      applyLighting(st, view, { lights: [{ x: 4, y: 2, z: 10, radius: 14, intensity: 2, shadows: true }] });
+      let n = 0;
+      for (let i = 0; i < st.buf32.length; i++) if (st.buf32[i] !== before[i]) n++;
+      return n / (k * k);
+    };
+    const a1 = litArea(1), a2 = litArea(2);
+    expect(a1).toBeGreaterThan(10);
+    expect(Math.abs(a2 - a1) / a1).toBeLessThan(0.25);
+    expect(unprojectPixel({ originX: 10, originY: 10, squash: 0.68, lift: 1, sinE: 0.68, cosE: 0.73, scale: 2 }, 14, 10, -1e9)[0]).toBe(2);
+  });
+
+  it("pixels painted over after the voxels (slice-rim outlines, decals) are not lit", () => {
+    const car = makeCar();
+    const st = renderVolume(car, { gbuffer: true, spread: 2.2, size: 96 });
+    const ref = Array.from(st.buf32);
+    const rim = packRgba(16, 18, 24);
+    const rims: number[] = [];
+    for (let i = 0; i < st.buf32.length; i++) if (st.idBuf[i] && st.buf32[i] !== st.gbuf!.drawn[i]) rims.push(i);
+    expect(rims.length).toBeGreaterThan(10); // outlines drew over recorded voxels
+    applyLighting(st, viewFor(car, { size: 96, spread: 2.2 }), { lights: [{ x: 0, y: 0, z: 20, radius: 80, intensity: 2 }] });
+    for (const i of rims) expect(st.buf32[i]).toBe(ref[i]);
+    void rim;
+  });
+
+  it("beams are not cut off above the highest light", () => {
+    const st = createStage(80, 140);
+    enableGBuffer(st);
+    st.clear(packRgba(0, 0, 0));
+    const v = { originX: 40, originY: 110, squash: 0.68, lift: 1, sinE: 0.68, cosE: Math.sqrt(1 - 0.68 * 0.68) };
+    applyLighting(st, v, { lights: [{ x: 0, y: 0, z: 40, radius: 50, dir: [0, 0, 1], cone: 20, volumetric: 2, intensity: 2 }], volumetricScale: 1 });
+    let top = 999;
+    for (let y = 0; y < 140; y++) for (let x = 0; x < 80; x++) if (st.buf32[y * 80 + x] !== packRgba(0, 0, 0)) { top = Math.min(top, y); }
+    // apex at screen y 110 - 40 = 70; the beam reaches z = 90, i.e. screen y = 20
+    expect(top).toBeLessThan(35);
+  });
+
+  it("negative or NaN inputs never corrupt colours", () => {
+    const st = renderVolume(makeCrate(), { gbuffer: true, bg: packRgba(32, 32, 32) });
+    const before = Array.from(st.buf32);
+    applyLighting(st, viewFor(makeCrate()), { ambient: -0.2, lights: [{ x: 0, y: 0, z: 10, radius: 30, intensity: -3 }, { x: NaN, y: 0, z: 0, radius: NaN }], rim: { intensity: -1 } });
+    for (let i = 0; i < st.buf32.length; i++) expect(lum(st.buf32[i])).toBeLessThanOrEqual(lum(before[i]));
+  });
+
+  it("the G-buffer survives scene and controller stage rebuilds", async () => {
+    const { createScene } = await import("../src/scene.js");
+    const scene = createScene(40, 30);
+    enableGBuffer(scene.stage);
+    scene.resize(64, 48);
+    expect(scene.stage.gbuf?.albedo.length).toBe(64 * 48);
+  });
+
+  it("controller rejects an upscaler with an invalid factor", async () => {
+    const { createSpriteStack } = await import("../src/controller.js");
+    const canvas = document.createElement("canvas");
+    const bad = { factor: 5, apply: (s: Uint32Array, w: number, h: number) => ({ data: s, width: w, height: h }) };
+    expect(() => createSpriteStack(canvas, { volume: makeCar(), upscale: bad })).toThrow(RangeError);
+    const ok = createSpriteStack(canvas, { volume: makeCar(), pauseOffscreen: false });
+    expect(() => ok.update({ upscale: bad })).toThrow(RangeError);
+    ok.update({ upscale: createUpscaler({ factor: 2 }), detail: 2, scale: 8 });
+    ok.destroy();
   });
 });

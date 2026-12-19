@@ -251,7 +251,7 @@ export function renderStackFrame(
   const ox = aw * 0.5;
   const oy = ah * 0.5 + (volume ? volume.h : 0) * spacing * 0.3 * k;
   const light = makeLight(st.lightDir, squash, opts.shading ? { shading: opts.shading } : undefined);
-  const view: RenderView = { originX: ox, originY: oy, squash, lift: spacing, sinE: light.sinE, cosE: light.cosE };
+  const view: RenderView = { originX: ox, originY: oy, squash, lift: spacing, sinE: light.sinE, cosE: light.cosE, scale: k };
   if (!volume) return view;
   const [px, py, pz] = volume.pivot;
   const bx = -(M[0] * px + M[1] * py + M[2] * pz);
@@ -259,7 +259,7 @@ export function renderStackFrame(
   const bz = -(M[6] * px + M[7] * py + M[8] * pz);
   const inst = { vol: volume, M, bx, by, bz, partId: 1, sliceSpread: st.spread, spreadZ0: volume.h * 0.45 * k, sliceStep: 1 / k };
   const shadowOpts = resolveShadow(opts.shadow, bg, ox, oy, squash);
-  if (shadowOpts) drawProjectedShadow(stage, [inst], shadowOpts);
+  if (shadowOpts) drawProjectedShadow(stage, [inst], k > 1 ? { ...shadowOpts, scale: k } : shadowOpts);
   drawVolumeInverse(stage, volume, inst, {
     originX: ox, originY: oy, squash, lift: spacing, light,
     planeHysteresis: opts.planeHysteresis ?? 0,
@@ -272,6 +272,12 @@ export function renderStackFrame(
 
 const detailOf = (d: number | undefined): number => Math.min(4, Math.max(1, Math.round(d ?? 1)));
 
+function upscaleFactor(u: SpriteStackOptions["upscale"]): number {
+  if (!u) return 1;
+  if (u.factor !== 2 && u.factor !== 3 && u.factor !== 4) throw new RangeError("upscale.factor must be 2, 3 or 4");
+  return u.factor;
+}
+
 /**
  * Mount an interactive, zero-WebGL sprite-stack turntable onto a `<canvas>`.
  * Renders at 1x art pixels and blits once at integer scale with `imageSmoothingEnabled = false`.
@@ -283,6 +289,7 @@ const detailOf = (d: number | undefined): number => Math.min(4, Math.max(1, Math
  */
 export function createSpriteStack(canvas: HTMLCanvasElement, initial: SpriteStackOptions = {}): SpriteStackController {
   let opts: SpriteStackOptions = { ...initial };
+  upscaleFactor(opts.upscale); // validate up front
   let volume: Volume | null = initial.frames?.volume ?? initial.volume ?? null;
   let [aw, ah] = fitSize(volume, opts.size);
   let scale = Math.max(1, Math.round(opts.scale ?? 4));
@@ -297,11 +304,16 @@ export function createSpriteStack(canvas: HTMLCanvasElement, initial: SpriteStac
 
   const ensureBuffers = () => {
     const [bw, bh] = fitSize(volume, opts.size);
-    const k = detailOf(opts.detail), f = opts.upscale ? opts.upscale.factor : 1;
+    const k = detailOf(opts.detail), f = upscaleFactor(opts.upscale);
     const nw = bw * k, nh = bh * k;
     scale = Math.max(1, Math.round(opts.scale ?? 4));
     if (nw !== aw || nh !== ah || f !== offF) {
-      if (nw !== aw || nh !== ah) { aw = nw; ah = nh; stage = createStage(aw, ah); }
+      if (nw !== aw || nh !== ah) {
+        aw = nw; ah = nh;
+        const old = stage;
+        stage = createStage(aw, ah);
+        if (old.gbuf) old.gbuf.rebind(stage); // keep lighting working across size/detail changes
+      }
       offF = f;
       offCanvas = null; offCtx = null; offImg = null;
     }
@@ -378,7 +390,15 @@ export function createSpriteStack(canvas: HTMLCanvasElement, initial: SpriteStac
     const displayCtx = canvas.getContext("2d");
     if (displayCtx && offCanvas && offCtx && offImg) {
       let src = stage.buf32;
-      if (opts.upscale && offF > 1) src = opts.upscale.apply(stage.buf32, aw, ah).data;
+      if (opts.upscale && offF > 1) {
+        const up = opts.upscale.apply(stage.buf32, aw, ah).data;
+        if (up.length >= offImg.width * offImg.height) src = up;
+        else { // a custom upscaler returned too little: show the plain frame, repeated
+          const ow = offImg.width, f = offF, o32 = new Uint32Array(offImg.data.buffer);
+          for (let y = 0; y < offImg.height; y++) for (let x = 0; x < ow; x++) o32[y * ow + x] = stage.buf32[((y / f) | 0) * aw + ((x / f) | 0)];
+          src = o32;
+        }
+      }
       if (!offImgShared) offImg.data.set(new Uint8ClampedArray(src.buffer, src.byteOffset, offImg.width * offImg.height * 4));
       offCtx.putImageData(offImg, 0, 0);
       displayCtx.clearRect(0, 0, canvas.width, canvas.height);
@@ -642,6 +662,7 @@ export function createSpriteStack(canvas: HTMLCanvasElement, initial: SpriteStac
       return { yaw, pitch, roll };
     },
     update(next) {
+      if ("upscale" in next) upscaleFactor(next.upscale);
       opts = { ...opts, ...next };
       if (next.volume !== undefined) volume = next.volume ?? null;
       if (next.frames) volume = next.frames.volume;

@@ -244,3 +244,21 @@ colours and the new scene `shadowColors` option (verified byte-identical to 0.1.
 - Porting shading/AO/glow into the Godot/Unity/Phaser adapters.
 - Compiling and running the Godot and Unity adapters (syntax-checked only in this environment).
 - e2e drag on the React stacks and a run of `examples/react.tsx` itself.
+
+
+---
+
+# 0.3: lighting and image quality
+
+Same ground rules as 0.2 (byte-identical defaults, size budgets, same-work speed within 5%,
+additive API, independent review before release).
+
+| Part | Done when |
+| --- | --- |
+| G-buffer hook | Rasterizer calls `stage.gbuf.span` once per drawn span when enabled; colours, depth and ids identical with and without it; no cost when off (A/B bench). |
+| `ply2d/lights` | Point/spot lights with cone, soft edge, bands and screen-space shadows; volumetric beams; height fog; rim; emissive spill; `writeSurface`; deterministic goldens. |
+| Grading | `applyGrade` + presets in `ply2d/post`; identity with no options; palette snap uses only palette colours. |
+| Upscaling | `ply2d/upscale` Scale2x/3x/4x + nearest; Scale4x = Scale2x twice; controller/React `upscale`. |
+| Detail | Controller/React `detail` 1–4; silhouette matches detail 1; canvas size unchanged. |
+| Demo | A new showcase scene using every feature, playable on phones; video clip. |
+| Review | Fresh reviewer over the whole 0.3 diff; findings discussed and resolved. |

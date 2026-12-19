@@ -1,5 +1,36 @@
 # Changelog
 
+## 0.3.0
+
+Lighting and image-quality upgrade. Everything is opt-in: with no G-buffer, upscaler, grade or
+`detail` set, every render is byte-identical to 0.2.0 (all goldens unchanged) and the same-work
+benchmarks are unchanged (within noise of 0.2.0).
+
+### Added
+
+- **Lighting** (`ply2d/lights`): `enableGBuffer(stage)` records each drawn voxel's world normal,
+  unlit colour and pick id; `applyLighting(stage, view, opts)` adds coloured point and spot lights
+  (radius, intensity, cone, soft edge, cel `bands`), screen-space shadows, volumetric beams,
+  height fog, rim light and emissive spill. `writeSurface` registers custom ground pixels;
+  `unprojectPixel` maps a stage pixel back to world space; `disableGBuffer`.
+- **Colour grading** (`ply2d/post`): `applyGrade` (exposure, contrast, saturation, gain, split
+  toning, vignette, palette snapping with ordered dither) and `GRADE_PRESETS` (`sunset`,
+  `moonlight`, `bleach`, `nightVision`, `gameboy`, `noir`).
+- **Upscaling** (`ply2d/upscale`): `upscale` and `createUpscaler` (Scale2x, Scale3x, Scale4x,
+  nearest). Controller and React `upscale` option.
+- **Detail rendering**: controller and React `detail` (1–4) renders at k times the art resolution
+  with k times the slice density. `DrawInstance.sliceStep` for custom renderers.
+- `postProcess(stage, view)` hooks (controller, scene, React) now receive the frame's
+  `RenderView` (projection) as a second argument; `renderStackFrame` returns it.
+
+### Notes
+
+- Lights act on voxels drawn live with the G-buffer enabled and on pixels registered with
+  `writeSurface`. Cached sprites, particles and decals are not lit.
+- `detail` and `upscale` are not available in the worker renderer.
+- Size: `ply2d/lights` 3.7 KiB, `ply2d/upscale` 0.8 KiB; `ply2d/post` 2.8 → 3.7 KiB (grading);
+  controller 8.9 → 9.2 KiB; renderer 10.0 → 10.1 KiB.
+
 ## 0.2.0
 
 Everything new is opt-in: with default options every render is byte-for-byte identical to 0.1.1

@@ -1,7 +1,7 @@
 import { clamp, dampedSpring, darkBackgroundShadows, packRgba, parseColor, rotZXY, wrapAngle } from "./math.js";
 import { applyOutlines, drawProjectedShadow, drawVolumeInverse, makeLight } from "./raster.js";
 import { createStage } from "./stage.js";
-import type { ColorInput, FrameSource, OutlineOptions, ShadingModel, ShadowOptions, Stage, Vec2, Vec3, Volume } from "./types.js";
+import type { ColorInput, FrameSource, OutlineOptions, RenderView, ShadingModel, ShadowOptions, Stage, Vec2, Vec3, Volume } from "./types.js";
 
 /** Euler orientation of a rendered sprite stack, in radians. */
 export interface SpriteStackPose {
@@ -94,9 +94,21 @@ export interface SpriteStackOptions {
   ao?: boolean;
   /**
    * Runs on the art-pixel stage after outlines, before the frame is shown, e.g.
-   * `(st) => applyBloom(st)` from `ply2d/post`.
+   * `(st) => applyBloom(st)` from `ply2d/post`. `view` is the frame's projection, for
+   * `applyLighting` from `ply2d/lights`.
    */
-  postProcess?: (stage: Stage) => void;
+  postProcess?: (stage: Stage, view: RenderView) => void;
+  /**
+   * Render at 1–4x the art resolution with matching slice density (default 1): rotated edges get
+   * finer steps while voxels keep their size on screen. The canvas keeps its `size * scale`; use a
+   * `scale` that is a multiple of `detail`. Not used by the worker renderer.
+   */
+  detail?: number;
+  /**
+   * Upscale each frame before it is shown, e.g. `createUpscaler({ factor: 2 })` from `ply2d/upscale`
+   * (Scale2x/3x/4x smoothing). Use a `scale` that is a multiple of `detail * factor`.
+   */
+  upscale?: { factor: number; apply(src: Uint32Array, width: number, height: number): { data: Uint32Array; width: number; height: number } };
   /**
    * Headless mode: when set, the controller keeps handling input, spin, explode and frames but draws
    * nothing and never touches the canvas size or context; it reports each frame here instead
@@ -226,23 +238,26 @@ export function renderStackFrame(
   stage: Stage,
   volume: Volume | null,
   st: StackFrameState,
-  opts: Pick<SpriteStackOptions, "squash" | "spacing" | "background" | "shadow" | "outline" | "planeHysteresis" | "shading" | "ao">,
-): void {
+  opts: Pick<SpriteStackOptions, "squash" | "spacing" | "background" | "shadow" | "outline" | "planeHysteresis" | "shading" | "ao" | "detail">,
+): RenderView {
   const { aw, ah } = stage;
   const squash = opts.squash ?? 0.68;
   const spacing = opts.spacing ?? 1.0;
+  const k = detailOf(opts.detail);
   const bg = opts.background !== undefined ? parseColor(opts.background) : 0;
   stage.clear(bg);
-  if (!volume) return;
   const M = rotZXY(st.yaw, st.pitch, st.roll);
+  if (k > 1) for (let i = 0; i < 9; i++) M[i] *= k;
+  const ox = aw * 0.5;
+  const oy = ah * 0.5 + (volume ? volume.h : 0) * spacing * 0.3 * k;
+  const light = makeLight(st.lightDir, squash, opts.shading ? { shading: opts.shading } : undefined);
+  const view: RenderView = { originX: ox, originY: oy, squash, lift: spacing, sinE: light.sinE, cosE: light.cosE };
+  if (!volume) return view;
   const [px, py, pz] = volume.pivot;
   const bx = -(M[0] * px + M[1] * py + M[2] * pz);
   const by = -(M[3] * px + M[4] * py + M[5] * pz);
   const bz = -(M[6] * px + M[7] * py + M[8] * pz);
-  const ox = aw * 0.5;
-  const oy = ah * 0.5 + volume.h * spacing * 0.3;
-  const light = makeLight(st.lightDir, squash, opts.shading ? { shading: opts.shading } : undefined);
-  const inst = { vol: volume, M, bx, by, bz, partId: 1, sliceSpread: st.spread, spreadZ0: volume.h * 0.45 };
+  const inst = { vol: volume, M, bx, by, bz, partId: 1, sliceSpread: st.spread, spreadZ0: volume.h * 0.45 * k, sliceStep: 1 / k };
   const shadowOpts = resolveShadow(opts.shadow, bg, ox, oy, squash);
   if (shadowOpts) drawProjectedShadow(stage, [inst], shadowOpts);
   drawVolumeInverse(stage, volume, inst, {
@@ -252,7 +267,10 @@ export function renderStackFrame(
   });
   const outlineOpts = resolveOutline(opts.outline, st.spread > 1.05);
   if (outlineOpts) applyOutlines(stage, outlineOpts);
+  return view;
 }
+
+const detailOf = (d: number | undefined): number => Math.min(4, Math.max(1, Math.round(d ?? 1)));
 
 /**
  * Mount an interactive, zero-WebGL sprite-stack turntable onto a `<canvas>`.
@@ -269,6 +287,7 @@ export function createSpriteStack(canvas: HTMLCanvasElement, initial: SpriteStac
   let [aw, ah] = fitSize(volume, opts.size);
   let scale = Math.max(1, Math.round(opts.scale ?? 4));
   let stage = createStage(aw, ah);
+  let offF = 1; // upscale factor the offscreen canvas was built for
 
   let offCanvas: HTMLCanvasElement | null = null;
   let offCtx: CanvasRenderingContext2D | null = null;
@@ -277,19 +296,21 @@ export function createSpriteStack(canvas: HTMLCanvasElement, initial: SpriteStac
   let offImgShared = false;
 
   const ensureBuffers = () => {
-    const [nw, nh] = fitSize(volume, opts.size);
+    const [bw, bh] = fitSize(volume, opts.size);
+    const k = detailOf(opts.detail), f = opts.upscale ? opts.upscale.factor : 1;
+    const nw = bw * k, nh = bh * k;
     scale = Math.max(1, Math.round(opts.scale ?? 4));
-    if (nw !== aw || nh !== ah) {
-      aw = nw; ah = nh;
-      stage = createStage(aw, ah);
+    if (nw !== aw || nh !== ah || f !== offF) {
+      if (nw !== aw || nh !== ah) { aw = nw; ah = nh; stage = createStage(aw, ah); }
+      offF = f;
       offCanvas = null; offCtx = null; offImg = null;
     }
-    const dw = aw * scale, dh = ah * scale;
+    const dw = bw * scale, dh = bh * scale;
     if (canvas.width !== dw) canvas.width = dw;
     if (canvas.height !== dh) canvas.height = dh;
     if (!offCanvas && typeof document !== "undefined") {
       const c = document.createElement("canvas");
-      c.width = aw; c.height = ah;
+      c.width = aw * f; c.height = ah * f;
       const ctx = c.getContext("2d");
       if (ctx) {
         offCanvas = c;
@@ -298,7 +319,11 @@ export function createSpriteStack(canvas: HTMLCanvasElement, initial: SpriteStac
       }
     }
     // Zero-copy present: an ImageData that views the stage's own pixel buffer (rebuilt when the stage is).
-    if (offCtx && (!offImg || offImgStage !== stage)) {
+    if (offCtx && f > 1 && !offImg) {
+      offImg = offCtx.createImageData(aw * f, ah * f);
+      offImgStage = stage;
+      offImgShared = false;
+    } else if (offCtx && (!offImg || offImgStage !== stage)) {
       offImgStage = stage;
       offImgShared = false;
       try {
@@ -345,18 +370,20 @@ export function createSpriteStack(canvas: HTMLCanvasElement, initial: SpriteStac
       return;
     }
     ensureBuffers();
-    renderStackFrame(stage, volume, {
+    const view = renderStackFrame(stage, volume, {
       yaw, pitch: pitch + tiltPitch, roll: roll + tiltRoll,
       spread: Math.max(0.1, (opts.spread ?? 1.0) + spreadOffset), lightDir,
     }, opts);
-    if (opts.postProcess) opts.postProcess(stage);
+    if (opts.postProcess) opts.postProcess(stage, view);
     const displayCtx = canvas.getContext("2d");
     if (displayCtx && offCanvas && offCtx && offImg) {
-      if (!offImgShared) offImg.data.set(new Uint8ClampedArray(stage.buf32.buffer, stage.buf32.byteOffset, stage.buf32.byteLength));
+      let src = stage.buf32;
+      if (opts.upscale && offF > 1) src = opts.upscale.apply(stage.buf32, aw, ah).data;
+      if (!offImgShared) offImg.data.set(new Uint8ClampedArray(src.buffer, src.byteOffset, offImg.width * offImg.height * 4));
       offCtx.putImageData(offImg, 0, 0);
       displayCtx.clearRect(0, 0, canvas.width, canvas.height);
       displayCtx.imageSmoothingEnabled = false;
-      displayCtx.drawImage(offCanvas, 0, 0, aw, ah, 0, 0, canvas.width, canvas.height);
+      displayCtx.drawImage(offCanvas, 0, 0, offImg.width, offImg.height, 0, 0, canvas.width, canvas.height);
     }
     dirty = false;
   };

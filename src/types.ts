@@ -168,6 +168,35 @@ export interface Stage {
   clearFull(bgCol?: number): void;
   setPixel(x: number, y: number, col: number, depth: number, rawId?: number, emissive?: number): boolean;
   pick(x: number, y: number): StagePickResult | null;
+  /** Optional surface buffer for `ply2d/lights` (set by `enableGBuffer`; absent by default). */
+  gbuf?: GBuffer | null;
+}
+
+/** Called by the rasterizer once per drawn span while a G-buffer is enabled. */
+export type GBufferSpan = (
+  vol: Volume, M: Mat3, i0: number, i1: number, uFp: number, vFp: number, depth: number,
+  duFp: number, dvFp: number, dd: number, sBase: number, strideU: number, strideV: number, id: number,
+) => void;
+
+/**
+ * Per-pixel surface data for deferred lighting: world normal (x, y, z as int8, length 127), unlit
+ * albedo (packed RGBA, 0 = not lit) and the pick id the surface was drawn with.
+ */
+export interface GBuffer {
+  normal: Int8Array;
+  albedo: Uint32Array;
+  id: Uint16Array;
+  span: GBufferSpan;
+}
+
+/** Screen projection of a rendered frame, passed to `postProcess` hooks (world -> stage pixels). */
+export interface RenderView {
+  originX: number;
+  originY: number;
+  squash: number;
+  lift: number;
+  sinE: number;
+  cosE: number;
 }
 
 export interface Light {
@@ -208,6 +237,8 @@ export interface DrawInstance {
   swayX?: number;
   swayY?: number;
   swayPow?: number;
+  /** Slice sampling step multiplier (default 1). Use `1 / k` when drawing with a matrix scaled by `k`. */
+  sliceStep?: number;
 }
 
 export interface ShadowInstance extends DrawInstance {

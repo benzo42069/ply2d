@@ -135,6 +135,7 @@ function rasterSlicePlane(
   aoArr: Uint8Array | null,
 ): void {
   const { aw, ah, buf32, zBuf, idBuf, emiBuf } = stage;
+  const gb = stage.gbuf ?? null;
   const { voxId, vPal, vNorm, vMeta, palRgb, hasSpec, hasEmi } = vol;
   const { sinE, cosE } = light;
   const A11 = M[uCol], A12 = M[vCol];
@@ -287,6 +288,7 @@ function rasterSlicePlane(
       if (xA > xB) continue;
       const row = py * aw;
       const idxEnd = row + xB;
+      const gU = uFp, gV = vFp, gD = depth;
 
       if (fastFlatMatte && aoArr === null) {
         for (let idx = row + xA; idx <= idxEnd; idx++, uFp += duDxFp, vFp += dvDxFp, depth += ddDx) {
@@ -392,6 +394,7 @@ function rasterSlicePlane(
           emiBuf[idx] = ev;
         }
       }
+      if (gb !== null) gb.span(vol, M, row + xA, idxEnd, gU, gV, gD, duDxFp, dvDxFp, ddDx, sBase, strideU, strideV, fullId);
     }
   }
   if (dMaxX >= dMinX && stage.markDirty) stage.markDirty(dMinX - 1, dMinY - 1, dMaxX + 1, dMaxY + 1);
@@ -405,7 +408,7 @@ export function drawVolumeInverse(stage: Stage, vol: Volume, inst: DrawInstance,
   const {
     M, bx, by, bz, partId = 1,
     sliceSpread = 1.0, spreadZ0 = 0.0,
-    swayX = 0.0, swayY = 0.0, swayPow = 1.85,
+    swayX = 0.0, swayY = 0.0, swayPow = 1.85, sliceStep: k = 1,
   } = inst;
   const { originX, originY, squash = 0.68, lift = 1.0, light, shadeFn = defaultShadeVoxel, planeHysteresis = 0, ao = true } = ctx;
   const aoArr = ao && vol.vAO ? vol.vAO : null;
@@ -422,15 +425,15 @@ export function drawVolumeInverse(stage: Stage, vol: Volume, inst: DrawInstance,
   if (isSpread || hasSway || preferXY || (aXY >= aXZ && aXY >= aYZ && aXY >= 0.16)) {
     const zStep = (!isSpread && (preferXY || Math.abs(M[2]) > 0.30 || Math.abs(M[5] * squash - M[8] * lift) > 0.94)) ? 0.5 : 1.0;
     rasterSlicePlane(stage, vol, M, bx, by, bz, partId, originX, originY, squash, lift, light, shadeFn,
-      0, 1, 2, h, zStep, 1, w, strideZ, sliceBounds, sliceNonEmpty, isSpread, spreadZ0, sliceSpread, hasSway, swayX, swayY, swayPow, aoArr);
+      0, 1, 2, h, zStep * k, 1, w, strideZ, sliceBounds, sliceNonEmpty, isSpread, spreadZ0, sliceSpread, hasSway, swayX, swayY, swayPow, aoArr);
   } else if (aXZ >= aYZ && aXZ >= 0.16) {
     const yStep = (Math.abs(M[1]) > 0.30 || Math.abs(M[4] * squash - M[7] * lift) > 0.94) ? 0.5 : 1.0;
     rasterSlicePlane(stage, vol, M, bx, by, bz, partId, originX, originY, squash, lift, light, shadeFn,
-      0, 2, 1, l, yStep, 1, strideZ, w, boundsXZ, nonEmptyXZ, false, 0, 1, false, 0, 0, 1.85, aoArr);
+      0, 2, 1, l, yStep * k, 1, strideZ, w, boundsXZ, nonEmptyXZ, false, 0, 1, false, 0, 0, 1.85, aoArr);
   } else if (aYZ >= 0.16) {
     const xStep = (Math.abs(M[0]) > 0.30 || Math.abs(M[3] * squash - M[6] * lift) > 0.94) ? 0.5 : 1.0;
     rasterSlicePlane(stage, vol, M, bx, by, bz, partId, originX, originY, squash, lift, light, shadeFn,
-      1, 2, 0, w, xStep, w, strideZ, 1, boundsYZ, nonEmptyYZ, false, 0, 1, false, 0, 0, 1.85, aoArr);
+      1, 2, 0, w, xStep * k, w, strideZ, 1, boundsYZ, nonEmptyYZ, false, 0, 1, false, 0, 0, 1.85, aoArr);
   }
 }
 

@@ -306,3 +306,96 @@ export function applyBloom(stage: Stage, opts: BloomOptions = {}): void {
   if (fx1 < fx0) return;
   stage.markDirty(fx0, fy0, fx1, fy1);
 }
+
+/** Options for `applyGrade`: a whole-frame colour grade (applied in this order). */
+export interface GradeOptions {
+  /** Brightness multiplier (default 1). */
+  exposure?: number;
+  /** Contrast around mid-grey; 1 = unchanged (default 1). */
+  contrast?: number;
+  /** Saturation; 0 = greyscale, 1 = unchanged (default 1). */
+  saturation?: number;
+  /** Per-channel multiplier, e.g. `[1.1, 1, 0.9]` for warmer (default `[1, 1, 1]`). */
+  gain?: [number, number, number];
+  /** Split toning: colours mixed into shadows and highlights (0..255 RGB), with `amount` 0..1. */
+  split?: { shadow: [number, number, number]; highlight: [number, number, number]; amount?: number };
+  /** Darken the corners, 0..1 (default 0). */
+  vignette?: number;
+  /** Snap every pixel to the nearest of these colours (packed or CSS), with ordered dithering. */
+  palette?: ColorInput[];
+  /** With `palette`, dither between the two nearest colours (default true). */
+  dither?: boolean;
+}
+
+/** Ready-made grades for `applyGrade`. */
+export const GRADE_PRESETS: Record<"sunset" | "moonlight" | "bleach" | "nightVision" | "gameboy" | "noir", GradeOptions> = {
+  sunset: { exposure: 1.05, contrast: 1.08, saturation: 1.15, gain: [1.12, 0.98, 0.86], split: { shadow: [80, 40, 110], highlight: [255, 196, 120], amount: 0.18 }, vignette: 0.25 },
+  moonlight: { exposure: 0.95, contrast: 1.1, saturation: 0.75, gain: [0.88, 0.96, 1.12], split: { shadow: [20, 30, 80], highlight: [190, 220, 255], amount: 0.2 }, vignette: 0.35 },
+  bleach: { contrast: 1.25, saturation: 0.45, exposure: 1.05 },
+  nightVision: { saturation: 0, exposure: 1.4, contrast: 1.2, gain: [0.35, 1.15, 0.4], vignette: 0.6 },
+  gameboy: { palette: ["#0f380f", "#306230", "#8bac0f", "#9bbc0f"] },
+  noir: { saturation: 0, contrast: 1.35, vignette: 0.45 },
+};
+
+let vigCache: { w: number; h: number; amt: number; f: Float32Array } | null = null;
+
+/** Colour-grade the whole frame in place. Run after lighting and bloom, before upscaling. */
+export function applyGrade(stage: Stage, opts: GradeOptions): void {
+  const { aw, ah, buf32 } = stage;
+  const exp = opts.exposure ?? 1, con = opts.contrast ?? 1, sat = opts.saturation ?? 1;
+  const [gr, gg, gb] = opts.gain ?? [1, 1, 1];
+  const sp = opts.split, spA = sp ? sp.amount ?? 0.2 : 0;
+  const vig = opts.vignette ?? 0;
+  let vf: Float32Array | null = null;
+  if (vig > 0) {
+    if (!vigCache || vigCache.w !== aw || vigCache.h !== ah || vigCache.amt !== vig) {
+      const f = new Float32Array(aw * ah);
+      for (let y = 0; y < ah; y++) for (let x = 0; x < aw; x++) {
+        const dx = (x + 0.5) / aw - 0.5, dy = (y + 0.5) / ah - 0.5;
+        const d = Math.min(1, (dx * dx + dy * dy) * 2.2);
+        f[y * aw + x] = 1 - vig * d * d;
+      }
+      vigCache = { w: aw, h: ah, amt: vig, f };
+    }
+    vf = vigCache.f;
+  }
+  const pal = opts.palette?.map((c) => { const p = parseColor(c); return [p & 255, (p >>> 8) & 255, (p >>> 16) & 255, p] as const; });
+  const dither = opts.dither ?? true;
+  const plain = exp === 1 && con === 1 && sat === 1 && gr === 1 && gg === 1 && gb === 1 && !sp && !vf;
+  for (let i = 0; i < buf32.length; i++) {
+    const c = buf32[i];
+    let r = c & 255, g = (c >>> 8) & 255, b = (c >>> 16) & 255;
+    if (!plain) {
+      r *= exp * gr; g *= exp * gg; b *= exp * gb;
+      if (con !== 1) { r = (r - 128) * con + 128; g = (g - 128) * con + 128; b = (b - 128) * con + 128; }
+      if (sat !== 1) { const l = 0.299 * r + 0.587 * g + 0.114 * b; r = l + (r - l) * sat; g = l + (g - l) * sat; b = l + (b - l) * sat; }
+      if (sp) {
+        const l = clamp((0.299 * r + 0.587 * g + 0.114 * b) / 255, 0, 1);
+        const ws = (1 - l) * spA, wh = l * spA;
+        r = r * (1 - ws - wh) + sp.shadow[0] * ws + sp.highlight[0] * wh;
+        g = g * (1 - ws - wh) + sp.shadow[1] * ws + sp.highlight[1] * wh;
+        b = b * (1 - ws - wh) + sp.shadow[2] * ws + sp.highlight[2] * wh;
+      }
+      if (vf) { const k = vf[i]; r *= k; g *= k; b *= k; }
+    }
+    if (pal && pal.length) {
+      let best = 0, bd = Infinity, second = 0, sd = Infinity;
+      for (let k = 0; k < pal.length; k++) {
+        const dr = r - pal[k][0], dg = g - pal[k][1], db = b - pal[k][2];
+        const d = dr * dr * 0.3 + dg * dg * 0.59 + db * db * 0.11;
+        if (d < bd) { second = best; sd = bd; best = k; bd = d; } else if (d < sd) { second = k; sd = d; }
+      }
+      let pick = best;
+      if (dither && sd < Infinity) {
+        const t = Math.sqrt(bd) / (Math.sqrt(bd) + Math.sqrt(sd) + 1e-6);
+        const x = i % aw, y = (i / aw) | 0;
+        if (t > (BAYER4[((y & 3) << 2) | (x & 3)] + 0.5) / 16) pick = second;
+      }
+      buf32[i] = ((c & 0xff000000) | (pal[pick][3] & 0xffffff)) >>> 0;
+      continue;
+    }
+    if (plain) continue;
+    const R = r < 0 ? 0 : r > 255 ? 255 : r + 0.5 | 0, G = g < 0 ? 0 : g > 255 ? 255 : g + 0.5 | 0, B = b < 0 ? 0 : b > 255 ? 255 : b + 0.5 | 0;
+    buf32[i] = ((c & 0xff000000) | (B << 16) | (G << 8) | R) >>> 0;
+  }
+}

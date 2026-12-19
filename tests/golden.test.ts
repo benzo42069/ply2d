@@ -23,7 +23,11 @@ import {
 import type { Stage, Volume } from "../src/index.js";
 import { makeCar, makeCrate, makeHouse, makeHull, makeMatteCar, makeTower, renderVolume } from "./fixtures.js";
 import { computeAO, SHADING_PRESETS } from "../src/shading.js";
-import { applyBloom } from "../src/post.js";
+import { applyBloom, applyGrade, GRADE_PRESETS } from "../src/post.js";
+import { applyLighting } from "../src/lights.js";
+import { upscale } from "../src/upscale.js";
+import { renderStackFrame } from "../src/controller.js";
+import { viewFor } from "./fixtures.js";
 
 const dir = path.join(import.meta.dirname, "golden");
 const hashFile = path.join(dir, "hashes.json");
@@ -204,6 +208,23 @@ describe("golden renders (default options must not change)", () => {
     const t3 = renderVolume(tower, { size: 64, bg: dark }); applyBloom(t3, { radius: 5, levels: 3, dither: true, tint: "#88ccff" }); await checkStage("glow_tower_dither_tint", t3);
     const t4 = renderVolume(car, { size: 72 }); applyBloom(t4, { radius: 3, intensity: 1.5 }); await checkStage("glow_car_transparent", t4);
     const t5 = renderVolume(car, { bg: dark }); applyBloom(t5, { threshold: 200, haloOnly: false }); await checkStage("glow_car_threshold", t5);
+  });
+
+  it("lighting, grading, upscaling and detail (0.3 features)", async () => {
+    const night = packRgba(14, 16, 28);
+    const tv = viewFor(tower, { size: 64 });
+    const lit = (o: Parameters<typeof applyLighting>[2]) => { const s = renderVolume(tower, { size: 64, bg: night, gbuffer: true }); applyLighting(s, tv, o); return s; };
+    await checkStage("lights_point", lit({ ambient: 0.6, lights: [{ x: 8, y: 6, z: 10, color: "#ffb060", radius: 40, intensity: 1.4 }] }));
+    await checkStage("lights_spot_shadow_beam", lit({ ambient: 0.5, lights: [{ x: -14, y: -6, z: 20, color: "#a0d0ff", radius: 60, dir: [1, 0.4, -0.5], cone: 22, shadows: true, volumetric: 1 }] }));
+    await checkStage("lights_fog_rim_spill_bands", lit({ ambient: 0.7, bands: 4, fog: { color: "#283850", density: 0.6, height: 24, distance: 0.2 }, rim: { color: "#ffe0a0", intensity: 0.5 }, spill: { radius: 12 }, lights: [{ x: 0, y: 10, z: 6, color: "#ff4060", radius: 30 }] }));
+    for (const name of ["sunset", "moonlight", "gameboy"] as const) {
+      const s = renderVolume(car, { bg: packRgba(90, 120, 160) }); applyGrade(s, GRADE_PRESETS[name]); await checkStage(`grade_${name}`, s);
+    }
+    const src = renderVolume(car, { size: 48 });
+    for (const f of [2, 3, 4] as const) { const u = upscale(src.buf32, 48, 48, f); await check(`upscale_x${f}`, u.width, u.height, u.data); }
+    const d2 = createStage(144, 144);
+    renderStackFrame(d2, car, { yaw: 0.9, pitch: 0.1, roll: 0, spread: 1, lightDir: [-0.52, -0.4, 0.75] }, { detail: 2 });
+    await checkStage("ctrl_detail_2", d2);
   });
 
   it("controller (createSpriteStack) default and option renders", async () => {

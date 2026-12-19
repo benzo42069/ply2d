@@ -11,7 +11,8 @@ import {
   MAT_SATIN,
   rotZXY,
 } from "../src/index.js";
-import type { DrawContext, Light, Stage, Volume } from "../src/index.js";
+import type { DrawContext, Light, RenderView, Stage, Volume } from "../src/index.js";
+import { enableGBuffer } from "../src/lights.js";
 import { resolveOutline, resolveShadow } from "../src/controller.js";
 import type { OutlineProp, ShadowProp } from "../src/controller.js";
 
@@ -86,6 +87,8 @@ export function makeCrate(): Volume {
 }
 
 export interface RenderOpts {
+  /** Enable the ply2d/lights G-buffer before drawing. */
+  gbuffer?: boolean;
   yaw?: number;
   pitch?: number;
   roll?: number;
@@ -111,6 +114,13 @@ export interface RenderOpts {
  * Render one volume exactly like `createSpriteStack`'s render() does (same origin, light,
  * shadow/outline option resolution), returning the art-pixel stage.
  */
+/** The projection `renderVolume` uses, for `applyLighting`. */
+export function viewFor(vol: Volume, o: RenderOpts = {}): RenderView {
+  const size = o.size ?? 72, squash = o.squash ?? 0.68, lift = o.lift ?? 1;
+  const light = o.light ?? makeLight(undefined, squash);
+  return { originX: size * 0.5, originY: size * 0.5 + vol.h * lift * 0.3, squash, lift, sinE: light.sinE, cosE: light.cosE };
+}
+
 export function renderVolume(vol: Volume, o: RenderOpts = {}): Stage {
   const size = o.size ?? 72;
   const squash = o.squash ?? 0.68;
@@ -118,6 +128,7 @@ export function renderVolume(vol: Volume, o: RenderOpts = {}): Stage {
   const bg = o.bg ?? 0;
   const spread = o.spread ?? 1;
   const stage = createStage(size, size);
+  if (o.gbuffer) enableGBuffer(stage);
   stage.clear(bg);
   const M = rotZXY(o.yaw ?? 0.55, o.pitch ?? 0, o.roll ?? 0);
   const [px, py, pz] = vol.pivot;

@@ -152,7 +152,7 @@ describe("applyBloom (ply2d/post)", () => {
   it("controller and scene postProcess hooks run; cached emissive sprites glow in scenes", () => {
     const hook = vi.fn();
     const ctrl = createSpriteStack(document.createElement("canvas"), { volume: makeTower(), postProcess: hook, pauseOffscreen: false });
-    expect(hook).toHaveBeenCalledWith(ctrl.stage);
+    expect(hook).toHaveBeenCalledWith(ctrl.stage, expect.objectContaining({ originX: expect.any(Number), squash: 0.68, sinE: expect.any(Number) }));
     ctrl.destroy();
 
     const tower = makeTower();
